@@ -334,7 +334,7 @@
 import {
   start, createRoom, joinRoom, sendMessage, startRound, endRound, clearDrawing, beginStroke,
   revealChosung, requestHint, setTyping, joinLobby, explainError, CODE_RE, TEXT_MAX, NAME_MAX,
-} from "./chat.js";
+} from "./chat.js?v=20261205-4"; // 고칠 때마다 숫자를 바꿔서 브라우저에 남은 옛 chat.js 를 쓰지 않게 한다
 
 const $ = (id) => document.getElementById(id);
 const NAME_KEY = "qt08-chat-name"; // 이 브라우저에 별명만 기억 (편하게 다시 들어오려고)
