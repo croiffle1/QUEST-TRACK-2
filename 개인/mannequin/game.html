@@ -1,0 +1,565 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>비행기 훔치기 (열쇠 훔치기까지)</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+  body { display: flex; align-items: center; justify-content: center; }
+  canvas { image-rendering: pixelated; display: block; }
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+<script>
+const $ = id => document.getElementById(id);
+function makeCtx(id, w, h) { const c = $(id); c.width = w; c.height = h; const g = c.getContext('2d'); g.imageSmoothingEnabled = false; return g; }
+function offscreen(w, h) { const c = document.createElement('canvas'); c.width = w; c.height = h; const g = c.getContext('2d'); g.imageSmoothingEnabled = false; return [c, g]; }
+const R = (g, x, y, w, h, col) => { g.fillStyle = col; g.fillRect(x, y, w, h); };
+function disc(g, cx, cy, r, col) {
+  g.fillStyle = col; cx = Math.round(cx); cy = Math.round(cy); r = Math.round(r);
+  for (let dy = -r; dy <= r; dy++) { const w = Math.round(Math.sqrt(r * r - dy * dy)); g.fillRect(cx - w, cy + dy, 2 * w + 1, 1); }
+}
+function fillPoly(g, pts, col) {
+  g.fillStyle = col;
+  let minY = Infinity, maxY = -Infinity;
+  pts.forEach(p => { minY = Math.min(minY, p[1]); maxY = Math.max(maxY, p[1]); });
+  for (let y = Math.floor(minY); y <= Math.ceil(maxY); y++) {
+    const sy = y + 0.5, xs = [];
+    for (let i = 0; i < pts.length; i++) {
+      const a = pts[i], b = pts[(i + 1) % pts.length];
+      if ((a[1] <= sy && b[1] > sy) || (b[1] <= sy && a[1] > sy)) xs.push(a[0] + (sy - a[1]) * (b[0] - a[0]) / (b[1] - a[1]));
+    }
+    xs.sort((p, q) => p - q);
+    for (let k = 0; k + 1 < xs.length; k += 2) { const x1 = Math.ceil(xs[k] - 0.5), x2 = Math.floor(xs[k + 1] - 0.5); if (x2 >= x1) g.fillRect(x1, y, x2 - x1 + 1, 1); }
+  }
+}
+function outlineCanvas(c, col) {
+  const g = c.getContext('2d'), w = c.width, h = c.height, d = g.getImageData(0, 0, w, h).data;
+  const a = (x, y) => (x < 0 || y < 0 || x >= w || y >= h) ? 0 : d[(y * w + x) * 4 + 3];
+  const pts = [];
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++)
+    if (a(x, y) < 128 && (a(x + 1, y) >= 128 || a(x - 1, y) >= 128 || a(x, y + 1) >= 128 || a(x, y - 1) >= 128)) pts.push(x, y);
+  g.fillStyle = col;
+  for (let i = 0; i < pts.length; i += 2) g.fillRect(pts[i], pts[i + 1], 1, 1);
+}
+function mulberry32(a) {
+  return function () { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
+}
+// 글자를 또렷한 픽셀로 찍기 (작은 글씨를 흐리지 않게)
+function pixelText(g, txt, cx, y, size, col) {
+  const w = 90, h = size + 4, [, t] = offscreen(w, h);
+  t.font = 'bold ' + size + 'px "Malgun Gothic","Apple SD Gothic Neo","Noto Sans KR",sans-serif';
+  t.textBaseline = 'top'; t.textAlign = 'center'; t.fillStyle = '#000'; t.fillText(txt, w / 2, 1);
+  const d = t.getImageData(0, 0, w, h).data;
+  g.fillStyle = col;
+  for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) if (d[(j * w + i) * 4 + 3] > 110) g.fillRect(Math.round(cx - w / 2) + i, y + j, 1, 1);
+}
+
+// ---- 크기 · 색 ----
+const HW = 600, HH = 160, FLOOR = 128;                 // 공항 안 복도 (가로 600)
+const RW = 400, RH = 160, OX = 152, OY = 80;           // 기장 휴게실 (OX, OY = 기장 그림을 놓는 자리)
+const COLOR = { o: '#2b2e3b', w: '#f4f5f7', s: '#c3c8d4', d: '#9aa1b3' };
+const FRAMES = 8, SW = 16, SH = 26;                    // 걷기 8프레임, 옆면 캐릭터 16 x 26칸
+// ---- 주인공 그림 (index.html 과 같은 코드) ----
+function makeSide(p, flip, idle, phone) {
+  const g = Array.from({ length: SH }, () => Array(SW).fill(null));
+  const set = (x, y, c) => { if (x >= 0 && x < SW && y >= 0 && y < SH) g[y][x] = c; };
+  const rect = (x, y, w, h, c) => { for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) set(x + i, y + j, c); };
+  // 8프레임: 0 가까운 발 앞에 닿음 / 2 지나감 / 4 먼 발 앞에 닿음 / 6 지나감
+  // 몸은 발이 닿을 때(0, 4) 가장 낮고, 발이 지나갈 때(2, 6) 가장 높음
+  const BOB = [1, 0, 0, 0, 1, 0, 0, 0];
+  const nl = idle ? 0 : Math.cos(p * Math.PI * 2 / FRAMES);   // 가까운 다리: 1(앞) ~ -1(뒤)
+  const dy = idle ? 0 : BOB[p];
+  // 앞으로 나아가는 중인 다리는 무릎을 굽혀 발을 들어 올림 (0, 1, 2칸)
+  const LIFT_NEAR = [0, 0, 0, 0, 0, 1, 2, 1];
+  const LIFT_FAR = [0, 1, 2, 1, 0, 0, 0, 0];
+  const lift = idle ? [0, 0] : [LIFT_NEAR[p], LIFT_FAR[p]];
+
+  // 팔: 어깨에서 아래로 늘어뜨리고 앞뒤로 흔듦 (같은 쪽 다리와 반대로)
+  const arm = (swing, c) => {
+    for (let i = 0; i < 7; i++) {
+      const x = 7 + Math.round(swing * 3 * i / 6);
+      set(x, 11 + dy + i, c); set(x + 1, 11 + dy + i, c);
+    }
+  };
+  // 다리: 엉덩이에서 아래로, 발은 앞쪽(오른쪽)으로 한 칸 더. 들어 올린 다리는 짧아지고 무릎이 앞으로 나옴
+  const leg = (swing, c, up) => {
+    const len = 7 - dy - up;   // 몸이 낮아지면 그만큼 다리가 짧아져서 발은 늘 같은 바닥 높이
+    for (let i = 0; i < len; i++) {
+      const knee = up ? Math.round(up * Math.sin(Math.PI * i / (len - 1 || 1))) : 0;
+      const x = 7 + Math.round(swing * 2.5 * i / (len - 1 || 1)) + knee;
+      set(x, 17 + dy + i, c); set(x + 1, 17 + dy + i, c);
+      if (i === len - 1) set(x + 2, 17 + dy + i, c);
+    }
+  };
+
+  arm(nl, COLOR.d);          // 먼 쪽 팔 (어둡게)
+  leg(-nl, COLOR.d, lift[1]);// 먼 쪽 다리
+  rect(6, 10 + dy, 5, 6, COLOR.w);                  // 몸통
+  rect(6, 10 + dy, 1, 6, COLOR.s);                  // 등 쪽 그늘
+  set(6, 10 + dy, null); set(10, 10 + dy, null); set(6, 15 + dy, null); set(10, 15 + dy, null);
+  leg(nl, COLOR.w, lift[0]); // 가까운 쪽 다리
+  if (phone) {
+    // 전화하는 팔은 머리를 그린 다음에 그림 (아래쪽)
+  } else if (idle) {
+    // 서 있을 때: 팔과 네모난 손을 윤곽선으로 둘러서 몸통·다리와 구분
+    const shape = new Set();
+    const add = (x, y, w, h) => { for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) shape.add(x + i + ',' + (y + j)); };
+    add(7, 11, 2, 3);   // 팔
+    add(7, 14, 2, 2);   // 네모난 손 (팔 너비와 같은 2x2)
+    shape.forEach(k => {
+      const [x, y] = k.split(',').map(Number);
+      [[1, 0], [-1, 0], [0, 1], [0, -1]].forEach(([a, b]) => { if (!shape.has((x + a) + ',' + (y + b))) set(x + a, y + b, COLOR.o); });
+    });
+    rect(7, 11, 2, 3, COLOR.s);
+    rect(7, 14, 2, 2, COLOR.w);
+  } else {
+    arm(-nl, COLOR.s);      // 가까운 쪽 팔
+  }
+  // 머리: 몸통과 한 칸 떨어진, 모서리만 둥근 직사각형 (가로 9 × 세로 8, 마네킹처럼 관절이 보임)
+  for (let j = 0; j < 8; j++) for (let i = 0; i < 9; i++) {
+    if ((i === 0 || i === 8) && (j === 0 || j === 7)) continue;
+    set(4 + i, 1 + dy + j, i < 2 ? COLOR.s : COLOR.w);                 // 뒤쪽 두 줄은 살짝 어둡게
+  }
+
+  if (phone) {
+    // 전화하는 모습: 가까운 쪽 팔을 굽혀서 손에 든 휴대폰을 귀에 댐 (걸을 때도 팔은 그대로, 몸만 같이 출렁임)
+    const cells = [];
+    const add = (x, y, w, h, col) => { for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) cells.push([x + i, y + dy + j, col]); };
+    add(8, 3, 2, 6, '#2b3340');                                                    // 휴대폰
+    add(10, 10, 2, 3, COLOR.s);                                                    // 아래팔(위로 올라감)
+    [[7, 11], [8, 11], [8, 12], [9, 12], [9, 13], [10, 13]].forEach(([x, y]) => add(x, y, 1, 1, COLOR.s)); // 윗팔
+    add(9, 8, 2, 2, COLOR.w);                                                      // 네모난 손
+    const has = new Set(cells.map(([x, y]) => x + ',' + y));
+    cells.forEach(([x, y, col]) => set(x, y, col));
+    // 윤곽선은 네모난 손 둘레에만 (팔·휴대폰은 색으로 구분)
+    cells.filter(c => c[2] === COLOR.w).forEach(([x, y]) => [[1, 0], [-1, 0], [0, 1], [0, -1]].forEach(([a, b]) => { if (!has.has((x + a) + ',' + (y + b))) set(x + a, y + b, COLOR.o); }));
+  }
+
+  const c = document.createElement('canvas');
+  c.width = SW; c.height = SH;
+  const cx = c.getContext('2d');
+  for (let y = 0; y < SH; y++) for (let x = 0; x < SW; x++) {
+    let col = g[y][x];
+    if (!col) {
+      const near = [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([a, b]) => g[y + b] && g[y + b][x + a]);
+      if (near) col = COLOR.o;
+    }
+    if (col) { cx.fillStyle = col; cx.fillRect(flip ? SW - 1 - x : x, y, 1, 1); }
+  }
+  return c;
+}
+
+// ---- 공항 안 복도 (airport-inside.html 과 같은 코드) ----
+function drawHallway(g) {
+  R(g, 0, 0, HW, FLOOR, '#dfe3ea');
+  R(g, 0, 0, HW, 14, '#8f98a9'); R(g, 0, 14, HW, 2, '#6f7889');
+  for (let x = 10; x < 510; x += 60) { R(g, x, 3, 34, 5, '#fff6c8'); R(g, x, 8, 34, 1, '#e8d98a'); }
+  // 큰 유리창 (밖에는 활주로와 멀리 비행기)
+  [16, 150, 284].forEach((x0, wi) => {
+    R(g, x0 - 3, 21, 126, 71, '#7f8aa0');
+    for (let y = 24; y < 88; y += 4) R(g, x0, y, 120, 4, y < 64 ? (y < 44 ? '#8fd0f5' : '#b5e3fa') : '#9aa3b2');
+    R(g, x0, 78, 120, 10, '#8c95a5'); R(g, x0, 82, 120, 1, '#e8d27a');
+    if (wi === 0) { R(g, x0 + 20, 68, 34, 5, '#f2f5fa'); R(g, x0 + 20, 71, 34, 2, '#c9d1de'); R(g, x0 + 20, 62, 8, 7, '#2f6fb5'); R(g, x0 + 34, 73, 12, 2, '#8d97aa'); }
+    if (wi === 2) { R(g, x0 + 60, 70, 28, 4, '#f2f5fa'); R(g, x0 + 60, 66, 6, 5, '#2f6fb5'); }
+    for (let i = 1; i < 3; i++) R(g, x0 + i * 40, 24, 2, 64, '#c4cad6');
+    R(g, x0 - 5, 88, 130, 4, '#aab1bf');
+  });
+  R(g, 0, 92, HW, 36, '#c9d0dc'); R(g, 0, 124, HW, 4, '#8f98a9');
+  // 천장에 매달린 안내 화면 (글자 없이 색 줄만)
+  [66, 196, 330].forEach(x => {
+    R(g, x + 8, 16, 1, 6, '#475169'); R(g, x + 30, 16, 1, 6, '#475169');
+    R(g, x, 22, 40, 14, '#222a38'); R(g, x, 22, 40, 1, '#475169');
+    for (let i = 0; i < 3; i++) { R(g, x + 3, 25 + i * 4, 10, 2, '#59c07a'); R(g, x + 16, 25 + i * 4, 16, 2, '#f2c744'); R(g, x + 34, 25 + i * 4, 3, 2, i === 1 ? '#e05a4f' : '#59c07a'); }
+  });
+  // 체크인 카운터 3개
+  R(g, 418, 46, 96, 18, '#222a38'); [424, 458, 488].forEach(x => { R(g, x, 49, 22, 3, '#4ad3c2'); R(g, x, 55, 14, 2, '#f2c744'); });
+  [420, 452, 484].forEach(x => {
+    R(g, x, 102, 28, 26, '#aab1bf'); R(g, x, 100, 28, 3, '#e4e8ef'); R(g, x, 118, 28, 1, '#8f98a9');
+    R(g, x + 8, 90, 11, 9, '#2b3340'); R(g, x + 10, 92, 7, 5, '#79b8de'); R(g, x + 12, 99, 3, 2, '#2b3340');
+  });
+  // 벤치 · 화분 · 쓰레기통 · 짐수레
+  [40, 190].forEach(x => {
+    R(g, x, 104, 52, 8, '#24467f'); R(g, x, 112, 52, 4, '#2f6fb5'); R(g, x + 4, 116, 3, 10, '#4a5163'); R(g, x + 45, 116, 3, 10, '#4a5163');
+    [17, 34].forEach(d => R(g, x + d, 104, 1, 12, '#1b3560'));
+  });
+  [10, 396].forEach(x => { R(g, x, 114, 12, 14, '#a86a3c'); R(g, x, 114, 12, 2, '#c08050'); disc(g, x + 6, 104, 6, '#4a9a5a'); disc(g, x + 1, 108, 4, '#3d8a4e'); disc(g, x + 11, 107, 4, '#3d8a4e'); });
+  [130, 300].forEach(x => { R(g, x, 116, 9, 12, '#6b7487'); R(g, x - 1, 114, 11, 3, '#8d97aa'); R(g, x + 2, 120, 5, 1, '#4a5163'); });
+  R(g, 340, 125, 36, 3, '#4a5163'); R(g, 342, 108, 2, 17, '#8d97aa'); R(g, 372, 108, 2, 17, '#8d97aa'); R(g, 342, 108, 32, 2, '#8d97aa');
+  R(g, 346, 112, 12, 13, '#c0453a'); R(g, 360, 116, 11, 9, '#2f6fb5'); R(g, 349, 110, 6, 2, '#2b3340');
+  disc(g, 346, 128, 2, '#2b3340'); disc(g, 370, 128, 2, '#2b3340');
+  // 바닥
+  R(g, 0, FLOOR, HW, 32, '#c9ced8');
+  for (let x = 0; x < HW; x += 24) R(g, x, FLOOR, 1, 32, '#b9bfcb');
+  R(g, 0, 144, HW, 1, '#b9bfcb'); R(g, 0, 130, HW, 3, '#e6eaf0');
+  for (let x = 10; x < 510; x += 60) R(g, x - 6, 136, 46, 3, '#d8dce5');
+  // 관계자 구역 (복도 끝)
+  R(g, 514, 0, 86, FLOOR, '#9aa3b4'); R(g, 512, 14, 3, 114, '#6f7889'); R(g, 514, 124, 86, 4, '#6f7889');
+  R(g, 514, 16, 86, 2, '#6f7889');
+  for (let i = 0; i < 22; i++) R(g, 514 + i * 4, 130, 4, 2, i % 2 ? '#2b3340' : '#f2c744');   // 바닥 경고 띠
+  // 문
+  R(g, 546, 88, 30, 40, '#5b6578'); R(g, 548, 90, 26, 38, '#8d97aa'); R(g, 548, 90, 26, 2, '#a9b2c3');
+  R(g, 553, 112, 16, 2, '#c4cad6'); R(g, 552, 96, 18, 8, '#4a5a73'); R(g, 552, 96, 18, 1, '#79b8de');
+  R(g, 582, 100, 6, 10, '#2b3340'); R(g, 584, 102, 2, 2, '#e05a4f'); R(g, 583, 106, 4, 2, '#6b7385');   // 카드 리더
+  // 경고판: 관계자 외 출입 금지
+  R(g, 531, 52, 60, 30, '#c0272d'); R(g, 533, 54, 56, 26, '#f6f6f6');
+  pixelText(g, '관계자 외', 561, 55, 11, '#c0272d'); pixelText(g, '출입 금지', 561, 67, 11, '#c0272d');
+}
+
+// ---- 기장 휴게실 (airport-inside.html 과 같은 코드) ----
+function buildRoomBg() {
+  const [c, g] = offscreen(RW, RH);
+  R(g, 0, 0, RW, 128, '#d9cdb8'); R(g, 0, 0, RW, 10, '#8c8374'); R(g, 0, 10, RW, 2, '#6e675a');
+  R(g, 0, 98, RW, 30, '#b3a68c'); R(g, 0, 98, RW, 2, '#8f836c'); R(g, 0, 124, RW, 4, '#7a705d');
+  R(g, 198, 12, 2, 10, '#6e675a'); R(g, 184, 22, 30, 5, '#e8e2d2'); R(g, 186, 27, 26, 2, '#fff2b8');          // 천장 등
+  // 문 (복도에서 들어오는 쪽)
+  R(g, 10, 82, 38, 46, '#6e4b28'); R(g, 13, 85, 32, 43, '#2b3340'); R(g, 13, 85, 8, 43, '#8d97aa'); R(g, 21, 85, 1, 43, '#6b7385');
+  R(g, 16, 108, 2, 3, '#c4cad6');
+  // 게시판
+  R(g, 62, 36, 40, 32, '#6e4b28'); R(g, 64, 38, 36, 28, '#b98a54');
+  [[67, 41, 8, 8, '#f2f2f2'], [78, 43, 8, 10, '#f0e08a'], [89, 41, 8, 7, '#9ad0f2'], [69, 53, 9, 8, '#f2b8c8'], [82, 56, 12, 7, '#f2f2f2']].forEach(([x, y, w, h, col]) => { R(g, x, y, w, h, col); R(g, x + Math.floor(w / 2), y, 1, 1, '#c0272d'); });
+  // 창문 + 블라인드
+  R(g, 112, 28, 86, 50, '#6e4b28'); R(g, 115, 31, 80, 44, '#9fd3ee');
+  for (let y = 31; y < 55; y += 4) { R(g, 115, y, 80, 2, '#efe9d9'); R(g, 115, y + 2, 80, 1, '#bcb39c'); }
+  R(g, 152, 31, 3, 44, '#6e4b28'); R(g, 108, 78, 94, 3, '#8f836c');
+  // 사물함
+  for (let i = 0; i < 3; i++) {
+    const x = 290 + i * 20; R(g, x, 72, 18, 56, '#6f7f99'); R(g, x + 1, 73, 16, 54, '#8393ad');
+    for (let k = 0; k < 3; k++) R(g, x + 4, 77 + k * 3, 10, 1, '#6f7f99'); R(g, x + 13, 100, 2, 6, '#e4e8ef');
+  }
+  // 화분
+  R(g, 364, 116, 14, 12, '#a86a3c'); R(g, 364, 116, 14, 2, '#c08050'); disc(g, 371, 106, 6, '#4a9a5a'); disc(g, 365, 110, 4, '#3d8a4e'); disc(g, 377, 109, 4, '#3d8a4e');
+  // 바닥 (나무)
+  R(g, 0, 128, RW, 32, '#8a6b4a');
+  const rnd = mulberry32(9);
+  for (let y = 128; y < 160; y += 8) { R(g, 0, y, RW, 1, '#765a3e'); for (let k = 0; k < 5; k++) R(g, Math.floor(rnd() * RW), y, 1, 8, '#765a3e'); }
+  R(g, 0, 128, RW, 2, '#a38059');
+  R(g, 150, 136, 130, 16, '#7a3b46'); R(g, 153, 139, 124, 10, '#8f4a56');                                        // 카펫
+  // 테이블 (캐릭터 쪽으로 놓인 긴 책상)
+  R(g, 172, 121, 3, 7, '#6f4726'); R(g, 241, 121, 3, 7, '#6f4726');
+  R(g, 172, 119, 72, 2, '#6f4726'); R(g, 170, 116, 76, 3, '#8a5a32'); R(g, 170, 116, 76, 1, '#a9763f');
+  R(g, 196, 111, 5, 5, '#d7dde6'); R(g, 201, 112, 2, 3, '#d7dde6'); R(g, 197, 111, 3, 1, '#6b3a1e');           // 커피잔
+  R(g, 227, 110, 10, 4, '#f1f1f1'); R(g, 226, 114, 12, 2, '#1b1b1b'); R(g, 236, 115, 6, 1, '#1b1b1b'); R(g, 230, 111, 3, 2, '#e0b13a'); // 기장 모자
+  // 쓰레기통
+  R(g, 262, 116, 9, 12, '#6b7487'); R(g, 261, 114, 11, 3, '#8d97aa');
+  return c;
+}
+const ROOM_BG = buildRoomBg();
+
+function buildCaptain(eye) {   // eye: 0 감음 · 1 반쯤 뜸 (머리는 항상 그대로)
+  // 주인공과 같은 체형(큰 동그란 머리, 몸통 5칸, 팔다리 2칸)으로 의자에 앉아 테이블에 엎드려 자는 모습
+  const [c, g] = offscreen(64, 52);
+  const NAVY = '#2f4a8a', NAVY2 = '#3d5fa8', DARK = '#22386b', DARKER = '#1a2c58', GOLD = '#f0c04a', SKIN = '#f6d2b0', HAIR = '#c3c7cf';
+  R(g, 2, 29, 2, 14, '#7a5535'); R(g, 4, 41, 11, 2, '#8a6240'); R(g, 5, 43, 2, 5, '#7a5535'); R(g, 12, 43, 2, 5, '#7a5535');   // 의자
+  R(g, 18, 41, 2, 5, DARKER); R(g, 19, 46, 4, 2, '#2b3340');                                                                    // 먼 쪽 다리
+  R(g, 7, 39, 11, 2, DARK); R(g, 16, 41, 2, 5, DARK); R(g, 16, 46, 5, 2, '#2b3340');                                           // 허벅지(의자 위) + 정강이 + 신발
+  fillPoly(g, [[6, 37], [10, 41], [16, 35], [12, 32]], NAVY);                                                                   // 몸통: 앞으로 숙임
+  fillPoly(g, [[6.8, 36.2], [10.4, 39.8], [11.7, 38.6], [8.2, 35]], '#14181f'); R(g, 9, 37, 2, 1, GOLD);                       // 허리띠
+  R(g, 12, 33, 3, 1, GOLD);                                                                                                     // 견장
+  R(g, 14, 34, 13, 2, NAVY2); R(g, 22, 34, 1, 2, GOLD); R(g, 24, 34, 1, 2, GOLD); R(g, 27, 34, 2, 2, '#f4f5f7');               // 테이블 위에 올린 팔 + 소매 줄 + 하얀 네모 손
+  const cxh = 16.5, cyh = 29.5;                                                                         // 머리 (바로 몸통 앞)
+  const hx0 = Math.round(cxh - 4), hy0 = Math.round(cyh - 4);            // 모서리만 둥근 직사각형 머리 (가로 9 × 세로 8)
+  for (let j = 0; j < 8; j++) for (let i = 0; i < 9; i++) {
+    if ((i === 0 || i === 8) && (j === 0 || j === 7)) continue;
+    R(g, hx0 + i, hy0 + j, 1, 1, (j < 2 || i < 2) ? HAIR : SKIN);       // 위 두 줄 + 뒤 두 줄은 머리카락
+  }
+  R(g, Math.round(cxh) - 1, Math.round(cyh - 3.8) - 1, 1, 1, HAIR);                                                              // 삐죽 머리카락
+  const ex0 = Math.round(cxh + 0.5), ey0 = Math.round(cyh);
+  if (eye === 0) R(g, ex0, ey0, 2, 1, '#2b3340');                                                                              // 감은 눈
+  else { R(g, ex0, ey0 - 1, 2, 1, '#2b3340'); R(g, ex0, ey0, 2, 1, '#ffffff'); R(g, ex0 + 1, ey0, 1, 1, '#2b3340'); R(g, ex0, ey0 - 2, 2, 1, '#6b6f75'); } // 반쯤 뜬 눈 + 찌푸린 눈썹
+  R(g, Math.round(cxh + 1.5), Math.round(cyh + 2), 2, 1, '#f08a8a');                                                            // 볼
+  outlineCanvas(c, '#2b3340');
+  return c;
+}const CAP = [buildCaptain(0), buildCaptain(1)];
+
+function drawKeys(g, x, y) {                    // 허리띠에 묶은 열쇠고리 (기장 허리춤)
+  R(g, x, y - 2, 1, 3, '#8d97aa');
+  R(g, x - 1, y, 4, 1, '#c8ccd4'); R(g, x - 1, y + 1, 1, 2, '#c8ccd4'); R(g, x + 2, y + 1, 1, 2, '#c8ccd4'); R(g, x - 1, y + 3, 4, 1, '#c8ccd4');
+  R(g, x - 2, y + 4, 2, 5, '#e0b13a'); R(g, x - 2, y + 7, 1, 1, '#b8932a'); R(g, x + 1, y + 4, 2, 4, '#f2c744'); R(g, x + 2, y + 6, 1, 1, '#b8932a');
+}
+function drawClock(g, cx, cy, ring, t, part) {   // part: 'body' 시계 몸통 · 'fx' 울리는 표시 (없으면 둘 다)
+  const s = ring ? (Math.floor(t * 30) % 2 ? -1 : 1) : 0;
+  if (part !== 'fx') {
+    R(g, cx - 4 + s, cy + 5, 1, 2, '#2b3340'); R(g, cx + 3 + s, cy + 5, 1, 2, '#2b3340');                // 다리
+    disc(g, cx - 3 + s, cy - 5, 2, '#2b3340'); disc(g, cx - 3 + s, cy - 5, 1, '#e0b13a');                 // 종
+    disc(g, cx + 3 + s, cy - 5, 2, '#2b3340'); disc(g, cx + 3 + s, cy - 5, 1, '#e0b13a');
+    R(g, cx + s, cy - 8, 1, 2, '#2b3340');
+    disc(g, cx + s, cy, 6, '#2b3340'); disc(g, cx + s, cy, 5, '#c0453a'); disc(g, cx + s, cy, 4, '#f6efe0');
+    R(g, cx + s, cy - 3, 1, 3, '#2b3340'); R(g, cx + s, cy, 3, 1, '#2b3340');
+  }
+  if (ring && part !== 'body') {                                                                        // 울리는 표시
+    const a = Math.floor(t * 10) % 2, col = a ? '#e05a4f' : '#f2c744';
+    [[-1, 1], [1, 1]].forEach(([d]) => { for (let k = 0; k < 2; k++) { const ox = d * (9 + k * 4 + a); R(g, cx + ox, cy - 4, 1, 2, col); R(g, cx + ox + d, cy - 1, 1, 3, col); R(g, cx + ox, cy + 3, 1, 2, col); } });
+  }
+}
+// 열쇠고리 그림 + 강조용 흰 윤곽선 그림 (윤곽선만 있고 속은 비어 있음)
+const KX = 4, KY = 4;
+function buildKeys() { const [c, g] = offscreen(10, 16); drawKeys(g, KX, KY); return c; }
+const KEYS_PLAIN = buildKeys();
+const KEYS_HI = (() => {
+  const c = buildKeys(); outlineCanvas(c, '#ffffff');
+  const g = c.getContext('2d'); g.globalCompositeOperation = 'destination-out'; g.drawImage(KEYS_PLAIN, 0, 0);
+  return c;
+})();function drawZ(g, x, y, s, col) { R(g, x, y, s, 1, col); R(g, x + s - 1, y + 1, 1, 1, col); R(g, x + Math.floor(s / 2), y + Math.floor(s / 2), 1, 1, col); R(g, x, y + s - 1, 1, 1, col); R(g, x, y + s, s, 1, col); }
+
+
+// ================= 게임 본체 =================
+const VW = 400, VH = 160;                       // 화면 크기 (논리 픽셀)
+const cv = document.getElementById('game');
+cv.width = VW; cv.height = VH;
+const g = cv.getContext('2d');
+g.imageSmoothingEnabled = false;
+const DIM = 'rgba(10,14,32,0.60)';              // 불 꺼진 기장 휴게실
+
+// ---------- 주인공: 전화하면서 걷는 모습(오른쪽 · 왼쪽) ----------
+const PL = {
+  right: Array.from({ length: FRAMES }, (_, p) => makeSide(p, false, false, true)),
+  left: Array.from({ length: FRAMES }, (_, p) => makeSide(p, true, false, true)),
+  idleRight: makeSide(0, false, true, true),
+  idleLeft: makeSide(0, true, true, true)
+};
+
+// ---------- 배경 ----------
+const [HALL, hallCtx] = offscreen(HW, HH);
+drawHallway(hallCtx);                            // 공항 안 복도 (가로 600, 화면이 따라가며 보여 줌)
+
+// ---------- 글자 (작은 글씨도 또렷한 픽셀로) ----------
+const textCache = {};
+function textSprite(txt, size, col) {
+  const key = txt + '|' + size + '|' + col;
+  if (textCache[key]) return textCache[key];
+  const font = 'bold ' + size + 'px "Malgun Gothic","Apple SD Gothic Neo","Noto Sans KR",sans-serif';
+  const [, mg] = offscreen(4, 4); mg.font = font;
+  const w = Math.ceil(mg.measureText(txt).width) + 2, h = size + 4;
+  const [c, cg] = offscreen(w, h);
+  cg.font = font; cg.textBaseline = 'top'; cg.fillStyle = '#000'; cg.fillText(txt, 1, 1);
+  const px = cg.getImageData(0, 0, w, h).data;
+  const [oc, og] = offscreen(w, h);
+  og.fillStyle = col;
+  for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) if (px[(j * w + i) * 4 + 3] > 110) og.fillRect(i, j, 1, 1);
+  return (textCache[key] = oc);
+}
+function drawText(txt, cx, y, size, col) {
+  const s = textSprite(txt, size, col);
+  g.drawImage(s, Math.round(cx - s.width / 2), y);
+}
+function frameRect(x, y, w, h, col) {            // 속이 빈 네모 테두리 (1칸 두께)
+  R(g, x, y, w, 1, col); R(g, x, y + h - 1, w, 1, col); R(g, x, y, 1, h, col); R(g, x + w - 1, y, 1, h, col);
+}
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+
+// ---------- 입력 (한글 입력 상태에서도 되도록 key 대신 code 사용) ----------
+const keys = {};
+addEventListener('keydown', e => {
+  if (e.code.startsWith('Arrow') || e.code === 'Space') e.preventDefault();
+  if (!e.repeat) onPress(e.code);
+  keys[e.code] = true;
+});
+addEventListener('keyup', e => { keys[e.code] = false; });
+addEventListener('blur', () => { for (const k in keys) keys[k] = false; });
+addEventListener('pointerdown', () => onPress('Click'));
+
+// ---------- 상태 ----------
+let phase = 'title';          // title(검은 화면) → help(WASD 안내) → ring(전화 울림) → reveal(검은 화면 걷힘) → play
+let phaseT = 0;               // 이 단계가 시작된 뒤 지난 시간(초)
+let scene = 'hall';           // hall(공항 안 복도) | room(기장 휴게실)
+let time = 0;
+let camX = 0;
+let transition = null;        // 장면 전환 중이면 { stage:'out'|'in', t }
+let fade = 0;                 // 장면 전환용 검은 막 (0~1)
+const me = { x: 60, y: 138, dir: 'right', frame: 0, t: 0, moving: false };
+const room = { t: 0, alarm: 'wait', keys: true, msg: '', msgT: 0 };   // alarm: wait(5초 기다림) → ring(울림) → off(끔)
+
+const CLOCK_X = 218, KEYS_X = 160;                                    // 알람시계 · 기장 허리춤 열쇠고리 위치(방 안 가로)
+const nearClock = () => Math.abs(me.x - CLOCK_X) <= 28;
+const nearKeys = () => Math.abs(me.x - KEYS_X) <= 26;
+
+function setPhase(p) { phase = p; phaseT = 0; }
+
+function onPress(code) {
+  if (phase === 'title') { setPhase('help'); return; }
+  if (phase !== 'play' || transition || scene !== 'room') return;
+  if (code !== 'KeyE') return;
+  if (room.alarm === 'ring' && nearClock()) {                         // 알람시계 끄기
+    room.alarm = 'off';
+  } else if (room.alarm === 'off' && room.keys && nearKeys()) {       // 열쇠고리 훔치기
+    room.keys = false; room.msg = 'steal'; room.msgT = 0;
+  }
+}
+
+function currentPrompt() {
+  if (phase !== 'play' || transition || scene !== 'room') return null;
+  if (room.alarm === 'ring' && nearClock()) return 'E  알람 끄기';
+  if (room.alarm === 'off' && room.keys && nearKeys()) return 'E  열쇠고리 훔치기';
+  return null;
+}
+
+function startTransition() { transition = { stage: 'out', t: 0 }; }
+
+// ---------- 갱신 ----------
+function update(dt) {
+  time += dt; phaseT += dt;
+  if (phase === 'help' && phaseT >= 2.2) setPhase('ring');
+  else if (phase === 'ring' && phaseT >= 3.8) setPhase('reveal');
+  else if (phase === 'reveal' && phaseT >= 1.6) setPhase('play');
+  if (phase !== 'play') return;
+
+  if (transition) {
+    transition.t += dt;
+    const DUR = 0.35;
+    if (transition.stage === 'out') {
+      fade = Math.min(1, transition.t / DUR);
+      if (transition.t >= DUR) {                                      // 완전히 까매졌을 때 방으로 바꿈
+        scene = 'room'; me.x = 48; me.y = clamp(me.y, 132, 142); me.dir = 'right'; camX = 0;
+        room.t = 0; transition = { stage: 'in', t: 0 };
+      }
+    } else {
+      fade = 1 - Math.min(1, transition.t / DUR);
+      if (transition.t >= DUR) { transition = null; fade = 0; }
+    }
+    return;
+  }
+
+  // 이동 (WASD 또는 방향키)
+  const L = keys.KeyA || keys.ArrowLeft, Rr = keys.KeyD || keys.ArrowRight, U = keys.KeyW || keys.ArrowUp, D = keys.KeyS || keys.ArrowDown;
+  const vx = (Rr ? 1 : 0) - (L ? 1 : 0), vy = (D ? 1 : 0) - (U ? 1 : 0);
+  me.moving = !!(vx || vy);
+  if (vx) me.dir = vx > 0 ? 'right' : 'left';
+  me.x += vx * 70 * dt; me.y += vy * 40 * dt;
+  if (scene === 'hall') { me.x = clamp(me.x, 10, 590); me.y = clamp(me.y, 132, 148); }
+  else { me.x = clamp(me.x, 30, 380); me.y = clamp(me.y, 132, 142); }
+  if (me.moving) { me.t += dt; me.frame = Math.floor(me.t / 0.09) % FRAMES; } else { me.t = 0; me.frame = 0; }
+
+  if (scene === 'hall') {
+    if (me.x >= 556) startTransition();                               // "관계자 외 출입 금지" 문으로 들어감
+  } else {
+    room.t += dt;
+    if (room.alarm === 'wait' && room.t >= 5) room.alarm = 'ring';   // 문 열고 5초 뒤 알람이 울리기 시작
+    if (room.msg) room.msgT += dt;
+  }
+}
+
+// ---------- 그리기 ----------
+function playerSprite() {
+  const key = me.moving ? me.dir : (me.dir === 'right' ? 'idleRight' : 'idleLeft');
+  return me.moving ? PL[key][me.frame] : PL[key];
+}
+function drawPlayer() {
+  g.drawImage(playerSprite(), Math.round(me.x) - 8 - camX, Math.round(me.y) - 24);
+}
+
+function drawRoomScene() {
+  g.drawImage(ROOM_BG, 0, 0);
+  const ring = room.alarm === 'ring';
+  g.drawImage(CAP[ring ? Math.floor(time * 4) % 2 : 0], OX, OY);                 // 알람이 울리면 눈만 깜박깜박
+  if (room.keys) g.drawImage(KEYS_PLAIN, OX + 8 - KX, OY + 39 - KY);
+  drawClock(g, CLOCK_X, 109, ring, time, 'body');
+  if (!ring) {
+    for (let i = 0; i < 3; i++) {                                                  // 자는 숨소리 Zzz
+      const k = (time * 0.5 + i / 3) % 1;
+      drawZ(g, Math.round(174 + k * 12 + i * 2), Math.round(100 - k * 22), 3 + i, 'rgba(255,255,255,' + (1 - k).toFixed(2) + ')');
+    }
+    const br = 1 + Math.round(2 * Math.abs(Math.sin(time * 1.5)));                // 코 풍선
+    disc(g, OX + 21 + br, OY + 31, br + 1, '#2b3340'); disc(g, OX + 21 + br, OY + 31, br, '#e6f3ff');
+  }
+  drawPlayer();
+  g.fillStyle = DIM; g.fillRect(0, 0, VW, VH);                                     // 불 꺼진 방
+  if (ring) drawClock(g, CLOCK_X, 109, true, time, 'fx');
+  if (room.keys && room.alarm === 'off' && Math.floor(time * 2) % 2 === 0) g.drawImage(KEYS_HI, OX + 8 - KX, OY + 39 - KY);   // 훔칠 수 있다는 표시
+  if (ring && Math.floor(time * 6) % 2 === 0) { g.fillStyle = 'rgba(255,70,70,0.10)'; g.fillRect(0, 0, VW, VH); }
+}
+
+// 검은 화면 위에 주인공이 든 전화만 같은 자리에 띄움 (흰 윤곽선 + 바깥 초록 윤곽선 + 초록 이펙트)
+function drawPhoneFx(alpha) {
+  const px = Math.round(me.x) - 8 + 8, py = Math.round(me.y) - 24 + 3;           // 주인공 그림 속 전화 위치 (2 x 6칸)
+  const cx = px + 1, cy = py + 3, GREEN = '#59e08a';
+  g.save();
+  for (let k = 0; k < 3; k++) {                                                    // 퍼져 나가는 초록 테두리
+    const ph = (time * 1.1 + k / 3) % 1, grow = 3 + Math.round(ph * 16);
+    g.globalAlpha = alpha * (1 - ph) * 0.9;
+    frameRect(cx - 1 - grow, cy - 3 - grow, 2 + 2 * grow, 6 + 2 * grow, GREEN);
+  }
+  for (let i = 0; i < 14; i++) {                                                   // 튀어 나가는 초록 점
+    const ph = (time * 1.1 + i * 0.37) % 1, ang = i * 2.399963, d = 6 + ph * 20;
+    g.globalAlpha = alpha * (1 - ph);
+    const s = i % 3 === 0 ? 2 : 1;
+    R(g, Math.round(cx + Math.cos(ang) * d), Math.round(cy + Math.sin(ang) * d * 1.2), s, s, GREEN);
+  }
+  g.globalAlpha = alpha;
+  const a2 = Math.floor(time * 10) % 2;                                            // 벨 소리 표시 ((  ))
+  [-1, 1].forEach(d => { for (let k = 0; k < 2; k++) { const ox = d * (6 + k * 4 + a2); R(g, cx + ox, cy - 4, 1, 2, GREEN); R(g, cx + ox + d, cy - 1, 1, 3, GREEN); R(g, cx + ox, cy + 3, 1, 2, GREEN); } });
+  const ringOn = (time % 1.1) < 0.75;                                              // 울릴 때는 부르르 떨림
+  const qx = px + (ringOn ? (Math.floor(time * 30) % 2 ? 1 : -1) : 0);
+  frameRect(qx - 2, py - 2, 6, 10, GREEN);                                         // 바깥 초록 윤곽선
+  frameRect(qx - 1, py - 1, 4, 8, '#ffffff');                                      // 흰 윤곽선
+  R(g, qx, py, 2, 6, '#2b3340');                                                   // 전화
+  g.restore();
+}
+
+function drawIntro() {
+  if (phase === 'play') return;
+  const a = phase === 'reveal' ? 1 - Math.min(1, phaseT / 1.6) : 1;               // 검은 화면이 걷힘
+  g.fillStyle = 'rgba(0,0,0,' + a.toFixed(3) + ')'; g.fillRect(0, 0, VW, VH);
+  if (phase === 'title') {
+    g.globalAlpha = 0.6 + 0.4 * Math.sin(time * 3);
+    drawText('아무 키나 눌러서 시작하기', VW / 2, 70, 12, '#f4f5f7');
+    g.globalAlpha = 1;
+  } else if (phase === 'help') {
+    drawText('WASD로 움직이기', VW / 2, 68, 14, '#f4f5f7');
+  } else {
+    drawPhoneFx(a);
+  }
+}
+
+function drawPrompt() {
+  const txt = currentPrompt();
+  if (txt) {
+    const s = textSprite(txt, 9, '#ffffff'), bw = s.width + 8, bh = s.height + 4;
+    const bx = clamp(Math.round(me.x - camX - bw / 2), 2, VW - bw - 2), by = Math.round(me.y) - 24 - bh - 4;
+    R(g, bx, by, bw, bh, '#14181f'); frameRect(bx, by, bw, bh, '#ffffff');
+    g.drawImage(s, bx + 4, by + 2);
+  }
+  if (room.msg === 'steal' && room.msgT < 7) {                                     // 열쇠를 훔친 뒤 안내
+    const a = room.msgT > 6 ? 7 - room.msgT : 1;
+    g.globalAlpha = a;
+    R(g, 90, 22, 220, 38, '#14181f'); frameRect(90, 22, 220, 38, '#ffffff');
+    drawText('열쇠고리를 훔쳤다!', VW / 2, 27, 14, '#f2c744');
+    drawText('여기까지가 지금 만든 부분이에요', VW / 2, 46, 9, '#cfd5e3');
+    g.globalAlpha = 1;
+  }
+}
+
+function draw() {
+  g.fillStyle = '#000'; g.fillRect(0, 0, VW, VH);
+  if (scene === 'hall') {
+    camX = clamp(Math.round(me.x) - VW / 2, 0, HW - VW);
+    g.drawImage(HALL, -camX, 0);
+    drawPlayer();
+  } else {
+    camX = 0;
+    drawRoomScene();
+  }
+  if (fade > 0) { g.fillStyle = 'rgba(0,0,0,' + fade.toFixed(3) + ')'; g.fillRect(0, 0, VW, VH); }
+  drawIntro();
+  if (phase === 'play') drawPrompt();
+}
+
+// ---------- 실행 ----------
+function fit() {
+  const s = Math.max(1, Math.min(Math.floor(innerWidth / VW), Math.floor(innerHeight / VH), 5));
+  cv.style.width = VW * s + 'px'; cv.style.height = VH * s + 'px';
+}
+addEventListener('resize', fit); fit();
+let last = performance.now();
+function loop(now) {
+  const dt = Math.min(0.05, (now - last) / 1000); last = now;
+  update(dt); draw();
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+
+</script>
+</body>
+</html>

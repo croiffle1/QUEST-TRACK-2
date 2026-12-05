@@ -1,0 +1,383 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>흰 마네킹 픽셀 캐릭터</title>
+<style>
+  body { margin: 0; padding: 20px; background: #1e2029; color: #e8eaf0; font-family: system-ui, sans-serif; }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  p { margin: 0 0 14px; color: #9aa1b3; font-size: 14px; }
+  canvas { image-rendering: pixelated; display: block; border-radius: 8px; }
+  #stage { background: #3a3f52; max-width: 100%; }
+  .row { display: flex; flex-wrap: wrap; gap: 24px; align-items: flex-start; }
+  .label { font-size: 13px; color: #9aa1b3; margin: 6px 0; }
+</style>
+</head>
+<body>
+<h1>흰 마네킹 픽셀 캐릭터 (위에서 본 모습)</h1>
+<p>방향키 또는 W A S D 로 걸어 보세요. 오른쪽 표는 4방향 × 8프레임 걷기 모션이에요.</p>
+
+<div class="row">
+  <div>
+    <div class="label">움직여 보기</div>
+    <canvas id="stage" width="480" height="320"></canvas>
+  </div>
+  <div>
+    <div class="label">스프라이트 시트 (아래 · 위 · 왼쪽 · 오른쪽)</div>
+    <canvas id="sheet" width="576" height="256"></canvas>
+  </div>
+</div>
+
+<h1 style="margin-top:28px">옆면 모습 (옆에서 본 전신)</h1>
+<p>눈코입도 옷도 없는 흰 마네킹이에요. 오른쪽 · 왼쪽을 보는 걷기 8프레임이에요.</p>
+<div class="row">
+  <div>
+    <div class="label">걷는 모습</div>
+    <canvas id="sideLive" width="480" height="156"></canvas>
+  </div>
+  <div>
+    <div class="label">옆면 스프라이트 시트 (위: 오른쪽 · 아래: 왼쪽)</div>
+    <canvas id="sideSheet" width="576" height="208"></canvas>
+  </div>
+</div>
+
+<h1 style="margin-top:28px">전화하면서 걷기 (옆면)</h1>
+<p>한 손으로 휴대폰을 귀에 대고 걸어요. 다른 팔과 다리는 보통 걷기와 같아요.</p>
+<div class="row">
+  <div>
+    <div class="label">걷는 모습 (오른쪽 · 왼쪽 · 서 있는 모습)</div>
+    <canvas id="phoneLive" width="480" height="156"></canvas>
+  </div>
+  <div>
+    <div class="label">전화 걷기 시트 (위: 오른쪽 · 아래: 왼쪽 · 마지막 칸: 서 있는 모습)</div>
+    <canvas id="phoneSheet" width="576" height="208"></canvas>
+  </div>
+</div>
+
+<script>
+// ---------- 픽셀 캐릭터 만들기 (16x16 칸) ----------
+const N = 16;
+const COLOR = { o: '#2b2e3b', w: '#f4f5f7', s: '#c3c8d4', d: '#9aa1b3' };
+const FACING = { down: [0, 1], up: [0, -1], left: [-1, 0], right: [1, 0] };
+const DIRS = ['down', 'up', 'left', 'right'];
+const FRAMES = 8; // 걷기 8프레임: 발이 닿음 → 내딛음 → 지나감 → 들어 올림 (양쪽 발 반복)
+
+function makeFrame(dir, p, idle) {
+  const g = Array.from({ length: N }, () => Array(N).fill(null));
+  const set = (x, y, c) => { if (x >= 0 && x < N && y >= 0 && y < N) g[y][x] = c; };
+  const rect = (x, y, w, h, c) => { for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) set(x + i, y + j, c); };
+  const ph = p * Math.PI * 2 / FRAMES;
+  const s = idle ? 0 : Math.round(1.4 * Math.sin(ph)); // 발이 앞뒤로 움직이는 정도 (-1 ~ 1)
+  const sa = idle ? 0 : Math.round(Math.sin(ph));      // 팔이 앞뒤로 움직이는 정도 (-1 ~ 1)
+  const [fx, fy] = FACING[dir];
+
+  if (dir === 'down' || dir === 'up') {
+    const f = fy; // 앞으로 가는 쪽(+1 아래, -1 위)
+    // 발: 앞쪽으로 나오는 발만 보임
+    const baseY = dir === 'down' ? (idle ? 12 : 11) : (idle ? 2 : 3);
+    rect(5, baseY + s * f, 2, 2, COLOR.s);
+    rect(9, baseY - s * f, 2, 2, COLOR.s);
+    // 팔: 같은 쪽 발과 반대로 흔들기
+    if (idle) {
+      // 서 있을 때: 팔 끝에 네모난 손 (팔과 손 사이, 팔과 몸통 사이는 윤곽선으로 떨어짐)
+      const ay = f > 0 ? 7 : 8, hy = f > 0 ? ay + 4 : ay - 3;
+      rect(1, ay, 2, 3, COLOR.w); rect(13, ay, 2, 3, COLOR.w);
+      rect(1, hy, 2, 2, COLOR.w); rect(13, hy, 2, 2, COLOR.w);
+    } else {
+      rect(1, 7 - sa * f, 2, 4, COLOR.w);
+      rect(13, 7 + sa * f, 2, 4, COLOR.w);
+    }
+    // 몸통(어깨)
+    rect(4, 5, 8, 7, COLOR.w);
+    [[4, 5], [11, 5], [4, 11], [11, 11]].forEach(([x, y]) => set(x, y, null));
+    rect(5, dir === 'down' ? 11 : 5, 6, 1, COLOR.s);
+  } else {
+    const f = fx; // 앞으로 가는 쪽(+1 오른쪽, -1 왼쪽)
+    // 발(몸 밑에 가려져 있다가 걸을 때 앞뒤로 나옴)
+    rect(7 + Math.round(1.5 * s * f), 5, 2, 2, COLOR.s);
+    rect(7 - Math.round(1.5 * s * f), 9, 2, 2, COLOR.s);
+    // 팔(위·아래 어깨 끝에서 앞뒤로 흔들림)
+    if (idle) {
+      const ax = f > 0 ? 6 : 7, hx = f > 0 ? ax + 4 : ax - 3;
+      rect(ax, 1, 3, 2, COLOR.w); rect(ax, 13, 3, 2, COLOR.w);
+      rect(hx, 1, 2, 2, COLOR.w); rect(hx, 13, 2, 2, COLOR.w);
+    } else {
+      rect(6 - 2 * sa * f, 1, 4, 2, COLOR.w);
+      rect(6 + 2 * sa * f, 13, 4, 2, COLOR.w);
+    }
+    // 몸통(옆에서 본 어깨는 얇게)
+    rect(6, 4, 4, 8, COLOR.w);
+    [[6, 4], [9, 4], [6, 11], [9, 11]].forEach(([x, y]) => set(x, y, null));
+    rect(f > 0 ? 6 : 9, 5, 1, 6, COLOR.s);
+  }
+
+  // 머리: 모서리만 둥근 직사각형 (위에서 본 머리 크기 = 좌우 8 × 앞뒤 9). 뒤쪽 가장자리를 살짝 어둡게 해서 방향을 알려 줌
+  const sideways = dir === 'left' || dir === 'right';
+  const hw = sideways ? 9 : 8, hht = sideways ? 8 : 9;
+  const hx0 = dir === 'left' ? 3 : 4, hy0 = dir === 'down' ? 3 : 4;
+  for (let j = 0; j < hht; j++) for (let i = 0; i < hw; i++) {
+    if ((i === 0 || i === hw - 1) && (j === 0 || j === hht - 1)) continue;   // 네 모서리 한 칸씩만 깎아 둥글게
+    const rx = i + 0.5 - hw / 2, ry = j + 0.5 - hht / 2;
+    const ext = (fx ? hw : hht) / 2;
+    set(hx0 + i, hy0 + j, rx * fx + ry * fy < -(ext - 1.6) ? COLOR.s : COLOR.w);
+  }
+
+  // 테두리
+  const out = g.map(r => r.slice());
+  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+    if (g[y][x]) continue;
+    const near = [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([a, b]) => g[y + b] && g[y + b][x + a]);
+    if (near) out[y][x] = COLOR.o;
+  }
+  const c = document.createElement('canvas');
+  c.width = c.height = N;
+  const cx = c.getContext('2d');
+  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+    if (out[y][x]) { cx.fillStyle = out[y][x]; cx.fillRect(x, y, 1, 1); }
+  }
+  return c;
+}
+
+const SPRITES = {};
+const IDLE = {};
+DIRS.forEach(d => {
+  SPRITES[d] = Array.from({ length: FRAMES }, (_, p) => makeFrame(d, p));
+  IDLE[d] = makeFrame(d, 0, true); // 서 있는 모습
+});
+
+// ---------- 스프라이트 시트 ----------
+(function drawSheet() {
+  const cv = document.getElementById('sheet');
+  const cx = cv.getContext('2d');
+  cx.imageSmoothingEnabled = false;
+  cx.fillStyle = '#3a3f52';
+  cx.fillRect(0, 0, cv.width, cv.height);
+  const sc = 4;
+  DIRS.forEach((d, r) => {
+    SPRITES[d].forEach((spr, c) => cx.drawImage(spr, c * N * sc, r * N * sc, N * sc, N * sc));
+    cx.drawImage(IDLE[d], FRAMES * N * sc, r * N * sc, N * sc, N * sc); // 마지막 칸: 서 있는 모습
+  });
+})();
+
+// ---------- 옆면 모습 (16 x 26 칸, 오른쪽을 보는 모습을 만들고 뒤집어서 왼쪽도 만듦) ----------
+const SW = 16, SH = 26;
+function makeSide(p, flip, idle, phone) {
+  const g = Array.from({ length: SH }, () => Array(SW).fill(null));
+  const set = (x, y, c) => { if (x >= 0 && x < SW && y >= 0 && y < SH) g[y][x] = c; };
+  const rect = (x, y, w, h, c) => { for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) set(x + i, y + j, c); };
+  // 8프레임: 0 가까운 발 앞에 닿음 / 2 지나감 / 4 먼 발 앞에 닿음 / 6 지나감
+  // 몸은 발이 닿을 때(0, 4) 가장 낮고, 발이 지나갈 때(2, 6) 가장 높음
+  const BOB = [1, 0, 0, 0, 1, 0, 0, 0];
+  const nl = idle ? 0 : Math.cos(p * Math.PI * 2 / FRAMES);   // 가까운 다리: 1(앞) ~ -1(뒤)
+  const dy = idle ? 0 : BOB[p];
+  // 앞으로 나아가는 중인 다리는 무릎을 굽혀 발을 들어 올림 (0, 1, 2칸)
+  const LIFT_NEAR = [0, 0, 0, 0, 0, 1, 2, 1];
+  const LIFT_FAR = [0, 1, 2, 1, 0, 0, 0, 0];
+  const lift = idle ? [0, 0] : [LIFT_NEAR[p], LIFT_FAR[p]];
+
+  // 팔: 어깨에서 아래로 늘어뜨리고 앞뒤로 흔듦 (같은 쪽 다리와 반대로)
+  const arm = (swing, c) => {
+    for (let i = 0; i < 7; i++) {
+      const x = 7 + Math.round(swing * 3 * i / 6);
+      set(x, 11 + dy + i, c); set(x + 1, 11 + dy + i, c);
+    }
+  };
+  // 다리: 엉덩이에서 아래로, 발은 앞쪽(오른쪽)으로 한 칸 더. 들어 올린 다리는 짧아지고 무릎이 앞으로 나옴
+  const leg = (swing, c, up) => {
+    const len = 7 - dy - up;   // 몸이 낮아지면 그만큼 다리가 짧아져서 발은 늘 같은 바닥 높이
+    for (let i = 0; i < len; i++) {
+      const knee = up ? Math.round(up * Math.sin(Math.PI * i / (len - 1 || 1))) : 0;
+      const x = 7 + Math.round(swing * 2.5 * i / (len - 1 || 1)) + knee;
+      set(x, 17 + dy + i, c); set(x + 1, 17 + dy + i, c);
+      if (i === len - 1) set(x + 2, 17 + dy + i, c);
+    }
+  };
+
+  arm(nl, COLOR.d);          // 먼 쪽 팔 (어둡게)
+  leg(-nl, COLOR.d, lift[1]);// 먼 쪽 다리
+  rect(6, 10 + dy, 5, 6, COLOR.w);                  // 몸통
+  rect(6, 10 + dy, 1, 6, COLOR.s);                  // 등 쪽 그늘
+  set(6, 10 + dy, null); set(10, 10 + dy, null); set(6, 15 + dy, null); set(10, 15 + dy, null);
+  leg(nl, COLOR.w, lift[0]); // 가까운 쪽 다리
+  if (phone) {
+    // 전화하는 팔은 머리를 그린 다음에 그림 (아래쪽)
+  } else if (idle) {
+    // 서 있을 때: 팔과 네모난 손을 윤곽선으로 둘러서 몸통·다리와 구분
+    const shape = new Set();
+    const add = (x, y, w, h) => { for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) shape.add(x + i + ',' + (y + j)); };
+    add(7, 11, 2, 3);   // 팔
+    add(7, 14, 2, 2);   // 네모난 손 (팔 너비와 같은 2x2)
+    shape.forEach(k => {
+      const [x, y] = k.split(',').map(Number);
+      [[1, 0], [-1, 0], [0, 1], [0, -1]].forEach(([a, b]) => { if (!shape.has((x + a) + ',' + (y + b))) set(x + a, y + b, COLOR.o); });
+    });
+    rect(7, 11, 2, 3, COLOR.s);
+    rect(7, 14, 2, 2, COLOR.w);
+  } else {
+    arm(-nl, COLOR.s);      // 가까운 쪽 팔
+  }
+  // 머리: 몸통과 한 칸 떨어진, 모서리만 둥근 직사각형 (가로 9 × 세로 8, 마네킹처럼 관절이 보임)
+  for (let j = 0; j < 8; j++) for (let i = 0; i < 9; i++) {
+    if ((i === 0 || i === 8) && (j === 0 || j === 7)) continue;
+    set(4 + i, 1 + dy + j, i < 2 ? COLOR.s : COLOR.w);                 // 뒤쪽 두 줄은 살짝 어둡게
+  }
+
+  if (phone) {
+    // 전화하는 모습: 가까운 쪽 팔을 굽혀서 손에 든 휴대폰을 귀에 댐 (걸을 때도 팔은 그대로, 몸만 같이 출렁임)
+    const cells = [];
+    const add = (x, y, w, h, col) => { for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) cells.push([x + i, y + dy + j, col]); };
+    add(8, 3, 2, 6, '#2b3340');                                                    // 휴대폰
+    add(10, 10, 2, 3, COLOR.s);                                                    // 아래팔(위로 올라감)
+    [[7, 11], [8, 11], [8, 12], [9, 12], [9, 13], [10, 13]].forEach(([x, y]) => add(x, y, 1, 1, COLOR.s)); // 윗팔
+    add(9, 8, 2, 2, COLOR.w);                                                      // 네모난 손
+    const has = new Set(cells.map(([x, y]) => x + ',' + y));
+    cells.forEach(([x, y, col]) => set(x, y, col));
+    // 윤곽선은 네모난 손 둘레에만 (팔·휴대폰은 색으로 구분)
+    cells.filter(c => c[2] === COLOR.w).forEach(([x, y]) => [[1, 0], [-1, 0], [0, 1], [0, -1]].forEach(([a, b]) => { if (!has.has((x + a) + ',' + (y + b))) set(x + a, y + b, COLOR.o); }));
+  }
+
+  const c = document.createElement('canvas');
+  c.width = SW; c.height = SH;
+  const cx = c.getContext('2d');
+  for (let y = 0; y < SH; y++) for (let x = 0; x < SW; x++) {
+    let col = g[y][x];
+    if (!col) {
+      const near = [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([a, b]) => g[y + b] && g[y + b][x + a]);
+      if (near) col = COLOR.o;
+    }
+    if (col) { cx.fillStyle = col; cx.fillRect(flip ? SW - 1 - x : x, y, 1, 1); }
+  }
+  return c;
+}
+const SIDE = {
+  right: Array.from({ length: FRAMES }, (_, p) => makeSide(p, false)),
+  left: Array.from({ length: FRAMES }, (_, p) => makeSide(p, true)),
+  idleRight: makeSide(0, false, true),
+  idleLeft: makeSide(0, true, true),
+  // 전화하면서 걷기 (손에 든 휴대폰을 귀에 댐)
+  phoneRight: Array.from({ length: FRAMES }, (_, p) => makeSide(p, false, false, true)),
+  phoneLeft: Array.from({ length: FRAMES }, (_, p) => makeSide(p, true, false, true)),
+  phoneIdleRight: makeSide(0, false, true, true),
+  phoneIdleLeft: makeSide(0, true, true, true)
+};
+
+(function drawSideSheet() {
+  const cv = document.getElementById('sideSheet');
+  const cx = cv.getContext('2d');
+  cx.imageSmoothingEnabled = false;
+  cx.fillStyle = '#3a3f52';
+  cx.fillRect(0, 0, cv.width, cv.height);
+  const sc = 4;
+  ['right', 'left'].forEach((d, r) => {
+    SIDE[d].forEach((spr, c) => cx.drawImage(spr, c * SW * sc, r * SH * sc, SW * sc, SH * sc));
+    const idleSpr = d === 'right' ? SIDE.idleRight : SIDE.idleLeft;
+    cx.drawImage(idleSpr, FRAMES * SW * sc, r * SH * sc, SW * sc, SH * sc); // 마지막 칸: 서 있는 모습
+  });
+})();
+
+(function sideLive() {
+  const cv = document.getElementById('sideLive');
+  const cx = cv.getContext('2d');
+  cx.imageSmoothingEnabled = false;
+  let f = 0;
+  setInterval(() => {
+    cx.fillStyle = '#3a3f52';
+    cx.fillRect(0, 0, cv.width, cv.height);
+    cx.fillStyle = '#2f3343';
+    cx.fillRect(0, 138, cv.width, 18); // 바닥
+    const sc = 5;
+    cx.drawImage(SIDE.right[f], 40, 8, SW * sc, SH * sc);
+    cx.drawImage(SIDE.left[f], 140, 8, SW * sc, SH * sc);
+    cx.drawImage(SIDE.idleRight, 270, 8, SW * sc, SH * sc); // 서 있는 모습
+    cx.drawImage(SIDE.idleLeft, 380, 8, SW * sc, SH * sc);
+    f = (f + 1) % FRAMES;
+  }, 90);
+})();
+
+// ---------- 전화하면서 걷기 (옆면) ----------
+(function drawPhone() {
+  const sheet = document.getElementById('phoneSheet');
+  const sg = sheet.getContext('2d');
+  sg.imageSmoothingEnabled = false;
+  sg.fillStyle = '#3a3f52';
+  sg.fillRect(0, 0, sheet.width, sheet.height);
+  const sc = 4;
+  ['phoneRight', 'phoneLeft'].forEach((d, r) => {
+    SIDE[d].forEach((spr, c) => sg.drawImage(spr, c * SW * sc, r * SH * sc, SW * sc, SH * sc));
+    sg.drawImage(d === 'phoneRight' ? SIDE.phoneIdleRight : SIDE.phoneIdleLeft, FRAMES * SW * sc, r * SH * sc, SW * sc, SH * sc);
+  });
+  const live = document.getElementById('phoneLive');
+  const lg = live.getContext('2d');
+  lg.imageSmoothingEnabled = false;
+  let f = 0;
+  setInterval(() => {
+    lg.fillStyle = '#3a3f52';
+    lg.fillRect(0, 0, live.width, live.height);
+    lg.fillStyle = '#2f3343';
+    lg.fillRect(0, 138, live.width, 18);
+    const s = 5;
+    lg.drawImage(SIDE.phoneRight[f], 40, 8, SW * s, SH * s);
+    lg.drawImage(SIDE.phoneLeft[f], 140, 8, SW * s, SH * s);
+    lg.drawImage(SIDE.phoneIdleRight, 270, 8, SW * s, SH * s);
+    lg.drawImage(SIDE.phoneIdleLeft, 380, 8, SW * s, SH * s);
+    f = (f + 1) % FRAMES;
+  }, 90);
+})();
+
+// ---------- 움직여 보기 ----------
+const stage = document.getElementById('stage');
+const sx = stage.getContext('2d');
+sx.imageSmoothingEnabled = false;
+const SC = 6, SIZE = N * SC;
+const me = { x: 240, y: 160, dir: 'down', frame: 0, t: 0 };
+const keys = {};
+const MAP = { ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right', w: 'up', s: 'down', a: 'left', d: 'right' };
+addEventListener('keydown', e => {
+  const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+  if (MAP[k]) { keys[MAP[k]] = true; e.preventDefault(); }
+});
+addEventListener('keyup', e => {
+  const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+  if (MAP[k]) keys[MAP[k]] = false;
+});
+
+let last = performance.now();
+function loop(now) {
+  const dt = Math.min((now - last) / 1000, 0.05);
+  last = now;
+  let vx = (keys.right ? 1 : 0) - (keys.left ? 1 : 0);
+  let vy = (keys.down ? 1 : 0) - (keys.up ? 1 : 0);
+  if (vx || vy) {
+    if (vx && vy) { vx *= 0.7071; vy *= 0.7071; }
+    me.x += vx * 140 * dt;
+    me.y += vy * 140 * dt;
+    me.x = Math.max(SIZE / 2, Math.min(stage.width - SIZE / 2, me.x));
+    me.y = Math.max(SIZE / 2, Math.min(stage.height - SIZE / 2, me.y));
+    me.dir = Math.abs(vx) > Math.abs(vy) ? (vx > 0 ? 'right' : 'left') : (vy > 0 ? 'down' : 'up');
+    me.t += dt;
+    me.frame = Math.floor(me.t / 0.08) % FRAMES;
+  } else {
+    me.t = 0;
+    me.frame = 0;
+  }
+  // 바닥
+  sx.fillStyle = '#3a3f52';
+  sx.fillRect(0, 0, stage.width, stage.height);
+  sx.fillStyle = '#434960';
+  for (let y = 0; y < stage.height; y += 40) for (let x = 0; x < stage.width; x += 40) {
+    if (((x + y) / 40) % 2 === 0) sx.fillRect(x, y, 40, 40);
+  }
+  // 그림자 + 캐릭터
+  sx.fillStyle = 'rgba(0,0,0,0.25)';
+  sx.beginPath();
+  sx.ellipse(me.x, me.y + 6, SIZE * 0.32, SIZE * 0.3, 0, 0, Math.PI * 2);
+  sx.fill();
+  const spr = (vx || vy) ? SPRITES[me.dir][me.frame] : IDLE[me.dir];
+  sx.drawImage(spr, Math.round(me.x - SIZE / 2), Math.round(me.y - SIZE / 2), SIZE, SIZE);
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>

@@ -1,0 +1,367 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>게임 배경: 공항 · 비행기 안 · 하늘</title>
+<style>
+  body { margin: 0; padding: 20px; background: #1e2029; color: #e8eaf0; font-family: system-ui, sans-serif; }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  h2 { font-size: 16px; margin: 30px 0 4px; }
+  p { margin: 0 0 10px; color: #9aa1b3; font-size: 14px; }
+  canvas { image-rendering: pixelated; display: block; border-radius: 6px; }
+  .wrap { position: relative; display: inline-block; }
+  .labels { position: relative; height: 38px; font-size: 12px; color: #cfd5e3; }
+  .labels span { position: absolute; transform: translateX(-50%); white-space: nowrap; background: #2c3140; padding: 2px 6px; border-radius: 4px; }
+  .labels .r2 { top: 20px; }
+  .dir { font-size: 12px; color: #9aa1b3; margin-top: 4px; }
+</style>
+</head>
+<body>
+<h1>게임 배경</h1>
+<p>픽셀로 그린 배경 3장이에요. 캐릭터 크기에 맞춰서 문과 복도 폭을 잡았어요.</p>
+
+<h2>1. 공항 (옆면)</h2>
+<p>터미널, 관제탑, 주기장에 서 있는 작은 비행기와 탑승 계단이에요. 구름이 천천히 지나가요.</p>
+<canvas id="airport"></canvas>
+
+<h2>2. 비행기 안 (위에서 내려다본 모습)</h2>
+<p>뒤(왼쪽)에서 앞(오른쪽)으로: 화물칸 · 화장실 · 객실(좌석 · 복도 · 좌석, 10줄) · 기내식 준비실 · 조종실. 승객은 20명이고 좌석은 40개예요.</p>
+<div class="wrap" id="cabinWrap">
+  <div class="labels">
+    <span style="left:12.3%">화물칸</span>
+    <span class="r2" style="left:22.2%">화장실</span>
+    <span style="left:51.2%">객실 (10줄 · 승객 20명)</span>
+    <span class="r2" style="left:80.6%">기내식 준비실</span>
+    <span style="left:90%">조종실</span>
+  </div>
+  <canvas id="cabin"></canvas>
+  <div class="dir">← 뒤 &nbsp;&nbsp;&nbsp;&nbsp; 앞(비행기 코) →</div>
+</div>
+
+<h2>3. 하늘 (비행기 옆모습)</h2>
+<p>비행기는 제자리에서 살짝 흔들리고, 구름과 바람 줄이 뒤로 지나가요.</p>
+<canvas id="sky"></canvas>
+
+<script>
+// ================= 공통 도구 =================
+const $ = id => document.getElementById(id);
+function makeCtx(id, w, h) {
+  const c = $(id); c.width = w; c.height = h;
+  const g = c.getContext('2d'); g.imageSmoothingEnabled = false;
+  return g;
+}
+function offscreen(w, h) {
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
+  const g = c.getContext('2d'); g.imageSmoothingEnabled = false;
+  return [c, g];
+}
+const R = (g, x, y, w, h, col) => { g.fillStyle = col; g.fillRect(x, y, w, h); };
+function disc(g, cx, cy, r, col) {
+  g.fillStyle = col; cx = Math.round(cx); cy = Math.round(cy); r = Math.round(r);
+  for (let dy = -r; dy <= r; dy++) {
+    const w = Math.round(Math.sqrt(r * r - dy * dy));
+    g.fillRect(cx - w, cy + dy, 2 * w + 1, 1);
+  }
+}
+function fillPoly(g, pts, col) {
+  g.fillStyle = col;
+  let minY = Infinity, maxY = -Infinity;
+  pts.forEach(p => { minY = Math.min(minY, p[1]); maxY = Math.max(maxY, p[1]); });
+  for (let y = Math.floor(minY); y <= Math.ceil(maxY); y++) {
+    const sy = y + 0.5, xs = [];
+    for (let i = 0; i < pts.length; i++) {
+      const a = pts[i], b = pts[(i + 1) % pts.length];
+      if ((a[1] <= sy && b[1] > sy) || (b[1] <= sy && a[1] > sy)) xs.push(a[0] + (sy - a[1]) * (b[0] - a[0]) / (b[1] - a[1]));
+    }
+    xs.sort((p, q) => p - q);
+    for (let k = 0; k + 1 < xs.length; k += 2) {
+      const x1 = Math.ceil(xs[k] - 0.5), x2 = Math.floor(xs[k + 1] - 0.5);
+      if (x2 >= x1) g.fillRect(x1, y, x2 - x1 + 1, 1);
+    }
+  }
+}
+// 투명한 바깥쪽 한 칸에 테두리 색 입히기
+function outlineCanvas(c, col) {
+  const g = c.getContext('2d'), w = c.width, h = c.height;
+  const d = g.getImageData(0, 0, w, h).data;
+  const a = (x, y) => (x < 0 || y < 0 || x >= w || y >= h) ? 0 : d[(y * w + x) * 4 + 3];
+  const pts = [];
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    if (a(x, y) < 128 && (a(x + 1, y) >= 128 || a(x - 1, y) >= 128 || a(x, y + 1) >= 128 || a(x, y - 1) >= 128)) pts.push(x, y);
+  }
+  g.fillStyle = col;
+  for (let i = 0; i < pts.length; i += 2) g.fillRect(pts[i], pts[i + 1], 1, 1);
+}
+function mix(a, b, k) {
+  const pa = parseInt(a.slice(1), 16), pb = parseInt(b.slice(1), 16);
+  const ch = s => Math.round(((pa >> s) & 255) + (((pb >> s) & 255) - ((pa >> s) & 255)) * k);
+  return 'rgb(' + ch(16) + ',' + ch(8) + ',' + ch(0) + ')';
+}
+function mulberry32(a) {
+  return function () {
+    a |= 0; a = a + 0x6D2B79F5 | 0;
+    let t = Math.imul(a ^ a >>> 15, 1 | a);
+    t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+    return ((t ^ t >>> 14) >>> 0) / 4294967296;
+  };
+}
+function cloud(g, x, y, s, col, shade) {
+  const r = Math.round;
+  const d = (dx, dy, rad) => disc(g, x + dx * s, y + dy * s, rad * s, col);
+  d(-14, 2, 6); d(-5, -3, 9); d(7, -1, 8); d(16, 3, 6);
+  R(g, r(x - 20 * s), r(y + 2 * s), r(40 * s), r(6 * s), col);
+  R(g, r(x - 20 * s), r(y + 6 * s), r(40 * s), r(2 * s), shade);
+}
+const wrapX = (x0, speed, t, span, margin) => (((x0 - t * speed) % span) + span) % span - margin;
+
+// ================= 비행기 옆모습 (공항 · 하늘에서 같이 씀) =================
+function buildPlane(gear) {
+  const W = 244, H = 113, FT = 50, FH = 46;
+  const [c, g] = offscreen(W, H);
+  fillPoly(g, [[10, 6], [26, 6], [58, FT + 3], [18, FT + 3]], '#2f6fb5');           // 꼬리 날개
+  for (let x = 6; x <= 236; x++) {                                                    // 몸통
+    let t = FT, b = FT + FH - 1;
+    if (x < 64) b -= Math.round((64 - x) * 0.28);
+    if (x < 40) t += Math.round(Math.pow((40 - x) / 34, 2) * 8);
+    if (x > 196) { const u = (x - 196) / 40; t += Math.round(u * u * 20); b -= Math.round(u * u * 10); }
+    R(g, x, t, 1, b - t + 1, '#f2f5fa');
+    R(g, x, b - 8, 1, 9, '#c9d1de');
+  }
+  R(g, 24, FT + 27, 170, 3, '#2f6fb5');                                               // 파란 줄
+  for (let i = 0; i < 8; i++) { R(g, 100 + 9 * i, FT + 12, 4, 5, '#2b3f66'); R(g, 100 + 9 * i, FT + 12, 4, 1, '#4d6aa0'); } // 창문
+  R(g, 174, FT + 10, 14, 34, '#9aa4b5'); R(g, 175, FT + 11, 12, 32, '#e6ebf3');       // 승객 문
+  R(g, 178, FT + 14, 5, 6, '#2b3f66'); R(g, 184, FT + 28, 2, 3, '#6b7385');
+  fillPoly(g, [[204, FT + 10], [216, FT + 16], [216, FT + 22], [204, FT + 19]], '#2b3f66'); // 조종석 창
+  fillPoly(g, [[116, FT + 34], [164, FT + 34], [132, FT + 44], [90, FT + 44]], '#aeb8c9');  // 날개
+  fillPoly(g, [[58, FT + 8], [92, FT + 8], [94, FT + 10], [94, FT + 21], [92, FT + 23], [58, FT + 23], [56, FT + 21], [56, FT + 10]], '#8d97aa'); // 엔진
+  R(g, 58, FT + 9, 32, 2, '#a9b2c3'); R(g, 90, FT + 9, 4, 13, '#d9dee8'); R(g, 92, FT + 11, 2, 9, '#2b3340');
+  if (gear) {                                                                         // 바퀴
+    R(g, 122, FT + 46, 3, 8, '#4a5163'); disc(g, 123, 106, 5, '#2b3340'); disc(g, 123, 106, 2, '#9aa4b5');
+    R(g, 205, FT + 45, 3, 12, '#4a5163'); disc(g, 206, 107, 4, '#2b3340'); disc(g, 206, 107, 2, '#9aa4b5');
+  }
+  outlineCanvas(c, '#2b3340');
+  return c;
+}
+const PLANE_GEAR = buildPlane(true);
+const PLANE_FLY = buildPlane(false);
+
+// ================= 1. 공항 =================
+const AW = 400, AH = 160, GROUND = 128;
+const ax = makeCtx('airport', AW, AH);
+const AIR_CLOUDS = [{ x: 40, y: 22, s: 1.5, v: 4 }, { x: 170, y: 40, s: 1, v: 3 }, { x: 290, y: 18, s: 2, v: 5 }, { x: 360, y: 52, s: 1, v: 2.5 }];
+
+function drawAirport(t) {
+  const g = ax;
+  for (let y = 0; y < GROUND; y += 4) R(g, 0, y, AW, 4, mix('#6fc0ee', '#d6f1fb', y / GROUND));
+  AIR_CLOUDS.forEach(c => cloud(g, wrapX(c.x, c.v, t, AW + 100, 50), c.y, c.s, '#ffffff', '#d8e8f4'));
+  // 멀리 보이는 언덕
+  for (let x = 0; x < AW; x++) {
+    const h1 = Math.round(22 + 7 * Math.sin(x / 31) + 4 * Math.sin(x / 11 + 1));
+    R(g, x, GROUND - h1, 1, h1, '#9ccfb5');
+    const h2 = Math.round(10 + 5 * Math.sin(x / 19 + 2) + 3 * Math.sin(x / 7));
+    R(g, x, GROUND - h2, 1, h2, '#7bb898');
+  }
+  // 관제탑
+  R(g, 130, 50, 10, 78, '#d8dde6'); R(g, 137, 50, 3, 78, '#b6bdcb');
+  R(g, 122, 30, 26, 20, '#8ec9ea'); R(g, 122, 30, 26, 2, '#475169'); R(g, 122, 48, 26, 3, '#475169');
+  R(g, 130, 30, 1, 20, '#475169'); R(g, 139, 30, 1, 20, '#475169');
+  R(g, 120, 26, 30, 5, '#475169'); R(g, 134, 12, 2, 14, '#475169');
+  if (Math.floor(t * 2) % 2 === 0) R(g, 133, 10, 4, 3, '#ff5a4f');
+  // 터미널
+  R(g, 6, 66, 116, 62, '#e4e8ef'); R(g, 2, 60, 124, 6, '#7f8aa0'); R(g, 2, 60, 124, 2, '#a7b1c3');
+  R(g, 6, 68, 116, 6, '#cdd4e0');
+  R(g, 12, 78, 38, 32, '#79b8de'); R(g, 86, 78, 32, 32, '#79b8de');
+  for (let i = 1; i < 5; i++) R(g, 12 + i * 8, 78, 1, 32, '#e4e8ef');
+  for (let i = 1; i < 4; i++) R(g, 86 + i * 8, 78, 1, 32, '#e4e8ef');
+  R(g, 12, 92, 38, 1, '#e4e8ef'); R(g, 86, 92, 32, 1, '#e4e8ef');
+  for (let i = 0; i < 4; i++) { R(g, 15 + i * 8, 82 + i, 4, 1, '#b8e0f4'); R(g, 89 + i * 8, 82 + i, 4, 1, '#b8e0f4'); }
+  R(g, 52, 92, 30, 36, '#5b6578'); R(g, 54, 94, 12, 34, '#4d97c4'); R(g, 68, 94, 12, 34, '#4d97c4');
+  R(g, 56, 80, 22, 9, '#2f6fb5');                                                     // 간판(글자 없이 비행기 그림)
+  R(g, 58, 84, 14, 2, '#ffffff'); R(g, 64, 81, 2, 8, '#ffffff'); R(g, 59, 82, 2, 2, '#ffffff');
+  R(g, 6, 126, 116, 2, '#9aa4b5');
+  // 땅
+  R(g, 0, GROUND, AW, AH - GROUND, '#707887'); R(g, 0, GROUND, AW, 3, '#aab1bf'); R(g, 0, GROUND + 3, AW, 1, '#565d6b');
+  for (let x = 0; x < AW; x += 24) R(g, x, 148, 14, 2, '#f2c744');
+  R(g, 0, 157, AW, 1, '#5f6675');
+  const rnd = mulberry32(5);
+  for (let i = 0; i < 90; i++) R(g, Math.floor(rnd() * AW), 133 + Math.floor(rnd() * 25), 1, 1, '#656c7a');
+  R(g, 166, 128, 228, 4, 'rgba(0,0,0,0.22)');                                          // 비행기 그림자
+  // 탑승 계단 (비행기 문 앞)
+  for (let k = 0; k <= 5; k++) {
+    const x = 322 - 4 * k, y = 111 + Math.round(k * 3.4);
+    R(g, x, y, 332 - x, GROUND - y, '#8c95a6'); R(g, x, y, 332 - x, 1, '#c4cad6');
+  }
+  R(g, 322, 109, 12, 2, '#c4cad6');
+  for (let k = 0; k <= 24; k++) R(g, 322 - k, 98 + Math.round(k * 0.7), 1, 2, '#e0b13a');
+  R(g, 333, 98, 2, 12, '#e0b13a'); R(g, 322, 98, 2, 12, '#e0b13a');
+  // 비행기
+  g.drawImage(PLANE_GEAR, 156, 16);
+  // 짐 싣는 차 (터미널 앞)
+  R(g, 24, 138, 13, 11, '#f2c744'); R(g, 26, 140, 6, 4, '#8ec9ea'); R(g, 24, 148, 13, 1, '#b8932a');
+  for (let i = 0; i < 2; i++) {
+    const x = 40 + i * 26;
+    R(g, x, 146, 22, 3, '#4a5163');
+    R(g, x + 2, 138, 8, 8, i ? '#c0453a' : '#2f6fb5'); R(g, x + 11, 140, 9, 6, i ? '#3b8f6a' : '#e6a45a');
+    R(g, x + 3, 136, 6, 2, '#2b3340');
+    disc(g, x + 4, 150, 2, '#2b3340'); disc(g, x + 18, 150, 2, '#2b3340');
+    R(g, x - 3, 148, 3, 1, '#2b3340');
+  }
+  disc(g, 28, 150, 2, '#2b3340'); disc(g, 34, 150, 2, '#2b3340');
+  // 안전콘
+  [[262, 146], [372, 146], [286, 152]].forEach(([x, y]) => { R(g, x, y, 5, 1, '#2b3340'); R(g, x + 1, y - 6, 3, 6, '#f08a2b'); R(g, x + 1, y - 4, 3, 1, '#ffffff'); });
+}
+
+// ================= 2. 비행기 안 (위에서) =================
+const CW = 496, CH = 240, CY = 120;
+const cx = makeCtx('cabin', CW, CH);
+const hh = x => {                                // 바깥 몸통의 반높이
+  if (x < 30) return 14 + (x / 30) * 34;
+  if (x <= 468) return 48;
+  const u = (x - 468) / 26; if (u >= 1) return 0;
+  return Math.round(48 * Math.sqrt(1 - u * u));
+};
+function buildCabin() {
+  const [c, g] = offscreen(CW, CH);
+  const my = (y, h) => CH - y - h;               // 위아래 뒤집기 (아래쪽 칸 만들 때)
+  // --- 날개와 꼬리 날개 (몸통 뒤) ---
+  [false, true].forEach(flip => {
+    const Y = y => flip ? CH - y : y;
+    fillPoly(g, [[290, Y(74)], [212, Y(74)], [176, Y(10)], [196, Y(10)]], '#aeb8c9');
+    fillPoly(g, [[44, Y(78)], [24, Y(88)], [2, Y(56)], [14, Y(56)]], '#aeb8c9');
+    R(g, 196, flip ? my(26, 13) : 26, 30, 13, '#8d97aa');                              // 엔진
+    R(g, 223, flip ? my(27, 11) : 27, 3, 11, '#d9dee8');
+  });
+  // --- 몸통 껍데기 + 바닥 ---
+  for (let x = 1; x <= 494; x++) { const h = hh(x); if (h > 0) R(g, x, Math.round(CY - h), 1, Math.round(2 * h), '#e3e8f0'); }
+  for (let x = 5; x <= 489; x++) { const hi = hh(x) - 4; if (hi > 0) R(g, x, Math.round(CY - hi), 1, Math.round(2 * hi), '#b9c2d1'); }
+  R(g, 4, 119, 30, 2, '#8d97aa');                                                      // 꼬리 수직날개(위에서 본 모습)
+
+  // --- 화물칸 (x 30~91) ---
+  R(g, 30, 76, 62, 88, '#6b7487');
+  const crate = (x, y, w, h) => { R(g, x, y, w, h, '#6e4b28'); R(g, x + 1, y + 1, w - 2, h - 2, '#9a6b3c'); R(g, x + Math.floor(w / 2), y + 1, 2, h - 2, '#c9a46a'); R(g, x + 1, y + Math.floor(h / 2), w - 2, 1, '#c9a46a'); };
+  const bag = (x, y, w, h, col) => { R(g, x, y, w, h, '#2b3340'); R(g, x + 1, y + 1, w - 2, h - 2, col); R(g, x + Math.floor(w / 2) - 2, y + 1, 4, 1, '#e8e8e8'); };
+  crate(34, 78, 20, 22); crate(56, 78, 16, 16); bag(58, 96, 14, 9, '#c0453a'); crate(74, 78, 14, 12); bag(74, 92, 14, 10, '#3b8f6a');
+  crate(34, 140, 22, 22); bag(58, 148, 15, 12, '#2f6fb5'); crate(75, 142, 13, 20); crate(58, 136, 15, 10);
+  R(g, 32, 104, 56, 1, '#e0b13a'); R(g, 32, 135, 56, 1, '#e0b13a');                    // 고정 끈
+  for (let i = 0; i < 10; i++) { const col = i % 2 ? '#2b3340' : '#f2c744'; R(g, 88, 76 + i * 3, 3, 3, col); R(g, 88, 134 + i * 3, 3, 3, col); }
+  // 칸막이 (화물칸 | 화장실): 가운데 문 열림
+  R(g, 91, 76, 3, 32, '#4a5163'); R(g, 91, 132, 3, 32, '#4a5163');
+
+  // --- 화장실 2칸 (x 94~127) ---
+  [false, true].forEach(flip => {
+    const Y = (y, h) => flip ? my(y, h) : y;
+    const D = (x, y, r, col) => disc(g, x, flip ? CH - 1 - y : y, r, col);
+    R(g, 95, Y(76, 32), 33, 32, '#4a5163'); R(g, 97, Y(76, 30), 29, 30, '#d4dae4');
+    R(g, 97, Y(106, 2), 29, 2, '#8d97aa'); R(g, 110, Y(106, 2), 4, 2, '#59c07a');       // 문 + 비어 있음 표시
+    R(g, 99, Y(86, 12), 3, 12, '#c5ccd8'); D(107, 92, 5, '#f4f6fa'); D(107, 92, 3, '#aeb8c9'); // 변기
+    R(g, 116, Y(80, 10), 8, 10, '#f4f6fa'); R(g, 118, Y(82, 6), 5, 6, '#79b8de');         // 세면대
+  });
+  R(g, 94, 108, 34, 24, '#56627f');                                                    // 화장실 앞 복도
+
+  // --- 객실 (x 128~380): 좌석 · 복도 · 좌석, 10줄 ---
+  R(g, 128, 76, 252, 88, '#aeb8ca'); R(g, 128, 108, 252, 24, '#56627f');
+  R(g, 128, 108, 252, 1, '#3d4763'); R(g, 128, 131, 252, 1, '#3d4763');
+  for (let x = 132; x < 380; x += 12) { R(g, x, 110, 2, 1, '#e8d27a'); R(g, x, 129, 2, 1, '#e8d27a'); }
+  const SEAT_Y = [76, 92, 132, 148];
+  const seats = [];
+  for (let i = 0; i < 10; i++) {
+    const x0 = 134 + 24 * i;
+    SEAT_Y.forEach((y0, k) => {
+      R(g, x0, y0, 4, 16, '#24467f'); R(g, x0 + 4, y0 + 1, 10, 14, '#3f6fc4'); R(g, x0 + 4, y0 + 1, 10, 1, '#5b8de0');
+      seats.push([x0, y0]);
+    });
+    R(g, x0 + 2, 73, 10, 2, '#8fd0f5'); R(g, x0 + 2, 165, 10, 2, '#8fd0f5');           // 창문
+  }
+  // 승객 20명 (자리는 무작위로 정해서 고정)
+  const rnd = mulberry32(11);
+  const order = seats.map((_, i) => i);
+  for (let i = order.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [order[i], order[j]] = [order[j], order[i]]; }
+  const SHIRT = ['#d9534f', '#f0ad4e', '#5cb85c', '#5bc0de', '#9b59b6', '#e67e22', '#34495e', '#1abc9c', '#e84393', '#95a5a6'];
+  const HAIR = ['#2b2118', '#5a3a22', '#c9a24a', '#8a8f98', '#1b1b1b', '#7a4b2a', '#d9c27a'];
+  order.slice(0, 20).forEach((si, n) => {
+    const [x0, y0] = seats[si];
+    R(g, x0 + 1, y0 + 1, 9, 14, '#2b3340'); R(g, x0 + 2, y0 + 2, 7, 12, SHIRT[n % SHIRT.length]);
+    disc(g, x0 + 8, y0 + 8, 5, '#2b3340'); disc(g, x0 + 8, y0 + 8, 4, HAIR[(n * 3) % HAIR.length]);
+    R(g, x0 + 11, y0 + 6, 1, 4, '#e8c39e');
+  });
+
+  // --- 기내식 준비실 (x 380~420) ---
+  R(g, 380, 76, 40, 88, '#c0c7d3'); R(g, 380, 108, 40, 24, '#56627f');
+  R(g, 382, 76, 36, 24, '#d6dce6'); R(g, 382, 76, 36, 2, '#eef1f6');
+  R(g, 386, 80, 8, 8, '#3a4150'); R(g, 388, 82, 4, 2, '#e05a4f');
+  [398, 408].forEach(x => { R(g, x, 80, 8, 8, '#8d97aa'); R(g, x + 2, 82, 4, 4, '#2b3340'); });
+  R(g, 382, 148, 36, 16, '#d6dce6'); [391, 400, 409].forEach(x => R(g, x, 149, 1, 14, '#9aa4b5'));
+  R(g, 388, 134, 24, 12, '#2b3340'); R(g, 389, 135, 22, 10, '#aeb8c9');                // 기내식 카트
+  ['#e6a45a', '#7ec27e', '#e6a45a', '#7ec27e'].forEach((col, i) => R(g, 391 + i * 5, 137, 4, 6, col));
+  R(g, 379, 108, 3, 24, '#a8404e');                                                    // 객실과 사이 커튼
+  R(g, 379, 76, 3, 32, '#4a5163'); R(g, 379, 132, 3, 32, '#4a5163');
+
+  // --- 조종실 (x 420~) ---
+  R(g, 418, 76, 4, 36, '#4a5163'); R(g, 418, 128, 4, 36, '#4a5163');                   // 보호문 벽 (가운데 문 열림)
+  R(g, 418, 112, 2, 16, '#e0b13a');
+  R(g, 422, 76, 46, 88, '#434a5a');
+  for (let x = 468; x < 476; x++) { const hi = hh(x) - 4; if (hi > 0) R(g, x, Math.round(CY - hi), 1, Math.round(2 * hi), '#434a5a'); }
+  [98, 128].forEach(y => { R(g, 448, y, 4, 14, '#2c313d'); R(g, 452, y + 1, 9, 12, '#586075'); R(g, 452, y + 1, 9, 1, '#7a849b'); }); // 조종사 의자(비어 있음)
+  R(g, 452, 114, 12, 12, '#6b7487'); R(g, 454, 116, 6, 2, '#c0453a'); R(g, 454, 120, 6, 2, '#2f6fb5');
+  R(g, 470, 86, 6, 68, '#2c313d'); [94, 115, 136].forEach((y, i) => R(g, 471, y, 4, 10, ['#4ad3c2', '#4a90e0', '#4ad3c2'][i]));
+  for (let x = 476; x < 492; x++) { const hi = hh(x) - 4; if (hi > 0) R(g, x, Math.round(CY - hi), 1, Math.round(2 * hi), '#8ccbec'); } // 앞 유리
+  [481, 486].forEach(x => { const hi = hh(x) - 4; if (hi > 0) R(g, x, Math.round(CY - hi), 1, Math.round(2 * hi), '#4a5a73'); });
+
+  outlineCanvas(c, '#2b3340');
+  return c;
+}
+function drawCabin() {
+  const g = cx;
+  R(g, 0, 0, CW, CH, '#1a2230');
+  const rnd = mulberry32(3);
+  for (let i = 0; i < 120; i++) R(g, Math.floor(rnd() * CW), Math.floor(rnd() * CH), 1, 1, '#2a3446'); // 배경 점
+  g.drawImage(buildCabin(), 0, 0);
+}
+
+// ================= 3. 하늘 =================
+const SW_ = 360, SH_ = 200;
+const sx = makeCtx('sky', SW_, SH_);
+const SKY_LAYERS = [
+  { v: 8, s: 1, col: '#eaf6fd', shade: '#cfe4f2', items: [[20, 150], [130, 168], [250, 146], [330, 172], [70, 184]] },
+  { v: 20, s: 1.5, col: '#f4fafe', shade: '#d4e6f3', items: [[60, 28], [200, 18], [320, 40]] },
+  { v: 50, s: 2, col: '#ffffff', shade: '#dce9f4', items: [[90, 170], [270, 185]] }
+];
+const rs = mulberry32(21);
+const STREAKS = Array.from({ length: 16 }, () => ({ x: rs() * 400, y: 8 + rs() * 184, len: 14 + Math.floor(rs() * 30), v: 160 + rs() * 140 }));
+
+function drawSky(t) {
+  const g = sx;
+  for (let y = 0; y < SH_; y += 4) R(g, 0, y, SW_, 4, mix('#3f9be0', '#c6ecfa', y / SH_));
+  disc(g, 300, 36, 17, '#fff9d6'); disc(g, 300, 36, 12, '#ffe27a');                       // 해
+  SKY_LAYERS.forEach(L => L.items.forEach(([x0, y]) => cloud(g, wrapX(x0, L.v, t, SW_ + 120, 60), y, L.s, L.col, L.shade)));
+  // 바람 줄
+  g.fillStyle = 'rgba(255,255,255,0.45)';
+  STREAKS.forEach(s => { const x = wrapX(s.x, s.v, t, SW_ + 80, 40); g.fillRect(Math.round(x), Math.round(s.y), s.len, 1); });
+  // 비행기 (살짝 흔들림)
+  const dy = Math.round(Math.sin(t * 1.7) * 1.5);
+  const px = 58, py = 46 + dy;
+  g.fillStyle = 'rgba(255,255,255,0.4)';                                                   // 엔진 뒤 흐름
+  for (let k = 0; k < 3; k++) g.fillRect(px + 52 - 12 * (k + 1) - (Math.floor(t * 20 + k * 2) % 6), py + 65 + (k - 1) * 3, 9, 1);
+  g.drawImage(PLANE_FLY, px, py);
+  if ((t * 1.5) % 1 < 0.15) R(g, px + 15, py + 4, 3, 3, '#ff4d4d');                         // 꼬리 깜빡이
+  // 앞쪽에서 빠르게 지나가는 얇은 구름 조각
+  g.fillStyle = 'rgba(255,255,255,0.55)';
+  for (let i = 0; i < 3; i++) { const x = wrapX(i * 170, 260, t, SW_ + 160, 80); g.fillRect(Math.round(x), 150 + i * 14, 46 - i * 8, 2); g.fillRect(Math.round(x) + 10, 152 + i * 14, 30 - i * 6, 1); }
+}
+
+// ================= 실행 =================
+drawCabin();
+function fit() {
+  [['airport', AW, AH], ['cabin', CW, CH], ['sky', SW_, SH_]].forEach(([id, w, h]) => {
+    const s = Math.max(1, Math.min(3, Math.floor((innerWidth - 40) / w)));
+    $(id).style.width = w * s + 'px'; $(id).style.height = h * s + 'px';
+  });
+  $('cabinWrap').style.width = $('cabin').style.width;
+}
+addEventListener('resize', fit); fit();
+function loop(now) { const t = now / 1000; drawAirport(t); drawSky(t); requestAnimationFrame(loop); }
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>

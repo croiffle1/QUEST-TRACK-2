@@ -1,0 +1,273 @@
+﻿<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>게임 배경: 공항 안 · 기장 휴게실</title>
+<style>
+  body { margin: 0; padding: 20px; background: #1e2029; color: #e8eaf0; font-family: system-ui, sans-serif; }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  h2 { font-size: 16px; margin: 30px 0 4px; }
+  p { margin: 0 0 10px; color: #9aa1b3; font-size: 14px; }
+  canvas { image-rendering: pixelated; display: block; border-radius: 6px; }
+  .scroll { overflow-x: auto; padding-bottom: 6px; }
+  button { background: #2f6fb5; color: #fff; border: 0; border-radius: 6px; padding: 8px 14px; font-size: 14px; cursor: pointer; margin: 0 6px 10px 0; }
+  button.on { background: #e0b13a; color: #1e2029; }
+</style>
+</head>
+<body>
+<h1>게임 배경 2: 공항 안 · 기장 휴게실</h1>
+<p>옆면 화면이에요. 캐릭터 크기(키 26칸)에 맞춰 문 높이를 잡았어요.</p>
+
+<h2>1. 공항 안 복도 (일자로 쭉 걷는 길)</h2>
+<p>왼쪽에서 오른쪽으로 걸어가면 맨 끝에 "관계자 외 출입 금지" 문이 있어요. 뒷배경만 대충 그렸어요.</p>
+<div class="scroll"><canvas id="hall"></canvas></div>
+
+<h2>2. 기장 휴게실 (문 안쪽)</h2>
+<p>테이블에 쓰러져 자는 기장, 테이블 위 알람 시계, 기장 허리춤의 열쇠고리가 있어요. 아래 버튼으로 상태를 바꿔 볼 수 있어요. (실제 5초 타이머와 상호작용은 나중에 게임에서 붙일 거예요.)</p>
+<div>
+  <button id="b1" class="on">자는 중</button>
+  <button id="b2">알람 울림 (기장이 깨려고 함)</button>
+  <button id="b3">알람 끔 + 열쇠고리 가져감</button>
+</div>
+<canvas id="room"></canvas>
+
+<script>
+// ================= 공통 도구 =================
+const $ = id => document.getElementById(id);
+function makeCtx(id, w, h) { const c = $(id); c.width = w; c.height = h; const g = c.getContext('2d'); g.imageSmoothingEnabled = false; return g; }
+function offscreen(w, h) { const c = document.createElement('canvas'); c.width = w; c.height = h; const g = c.getContext('2d'); g.imageSmoothingEnabled = false; return [c, g]; }
+const R = (g, x, y, w, h, col) => { g.fillStyle = col; g.fillRect(x, y, w, h); };
+function disc(g, cx, cy, r, col) {
+  g.fillStyle = col; cx = Math.round(cx); cy = Math.round(cy); r = Math.round(r);
+  for (let dy = -r; dy <= r; dy++) { const w = Math.round(Math.sqrt(r * r - dy * dy)); g.fillRect(cx - w, cy + dy, 2 * w + 1, 1); }
+}
+function fillPoly(g, pts, col) {
+  g.fillStyle = col;
+  let minY = Infinity, maxY = -Infinity;
+  pts.forEach(p => { minY = Math.min(minY, p[1]); maxY = Math.max(maxY, p[1]); });
+  for (let y = Math.floor(minY); y <= Math.ceil(maxY); y++) {
+    const sy = y + 0.5, xs = [];
+    for (let i = 0; i < pts.length; i++) {
+      const a = pts[i], b = pts[(i + 1) % pts.length];
+      if ((a[1] <= sy && b[1] > sy) || (b[1] <= sy && a[1] > sy)) xs.push(a[0] + (sy - a[1]) * (b[0] - a[0]) / (b[1] - a[1]));
+    }
+    xs.sort((p, q) => p - q);
+    for (let k = 0; k + 1 < xs.length; k += 2) { const x1 = Math.ceil(xs[k] - 0.5), x2 = Math.floor(xs[k + 1] - 0.5); if (x2 >= x1) g.fillRect(x1, y, x2 - x1 + 1, 1); }
+  }
+}
+function outlineCanvas(c, col) {
+  const g = c.getContext('2d'), w = c.width, h = c.height, d = g.getImageData(0, 0, w, h).data;
+  const a = (x, y) => (x < 0 || y < 0 || x >= w || y >= h) ? 0 : d[(y * w + x) * 4 + 3];
+  const pts = [];
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++)
+    if (a(x, y) < 128 && (a(x + 1, y) >= 128 || a(x - 1, y) >= 128 || a(x, y + 1) >= 128 || a(x, y - 1) >= 128)) pts.push(x, y);
+  g.fillStyle = col;
+  for (let i = 0; i < pts.length; i += 2) g.fillRect(pts[i], pts[i + 1], 1, 1);
+}
+function mulberry32(a) {
+  return function () { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
+}
+// 글자를 또렷한 픽셀로 찍기 (작은 글씨를 흐리지 않게)
+function pixelText(g, txt, cx, y, size, col) {
+  const w = 90, h = size + 4, [, t] = offscreen(w, h);
+  t.font = 'bold ' + size + 'px "Malgun Gothic","Apple SD Gothic Neo","Noto Sans KR",sans-serif';
+  t.textBaseline = 'top'; t.textAlign = 'center'; t.fillStyle = '#000'; t.fillText(txt, w / 2, 1);
+  const d = t.getImageData(0, 0, w, h).data;
+  g.fillStyle = col;
+  for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) if (d[(j * w + i) * 4 + 3] > 110) g.fillRect(Math.round(cx - w / 2) + i, y + j, 1, 1);
+}
+
+// ================= 1. 공항 안 복도 =================
+const HW = 600, HH = 160, FLOOR = 128;
+const hg = makeCtx('hall', HW, HH);
+function drawHallway(g) {
+  R(g, 0, 0, HW, FLOOR, '#dfe3ea');
+  R(g, 0, 0, HW, 14, '#8f98a9'); R(g, 0, 14, HW, 2, '#6f7889');
+  for (let x = 10; x < 510; x += 60) { R(g, x, 3, 34, 5, '#fff6c8'); R(g, x, 8, 34, 1, '#e8d98a'); }
+  // 큰 유리창 (밖에는 활주로와 멀리 비행기)
+  [16, 150, 284].forEach((x0, wi) => {
+    R(g, x0 - 3, 21, 126, 71, '#7f8aa0');
+    for (let y = 24; y < 88; y += 4) R(g, x0, y, 120, 4, y < 64 ? (y < 44 ? '#8fd0f5' : '#b5e3fa') : '#9aa3b2');
+    R(g, x0, 78, 120, 10, '#8c95a5'); R(g, x0, 82, 120, 1, '#e8d27a');
+    if (wi === 0) { R(g, x0 + 20, 68, 34, 5, '#f2f5fa'); R(g, x0 + 20, 71, 34, 2, '#c9d1de'); R(g, x0 + 20, 62, 8, 7, '#2f6fb5'); R(g, x0 + 34, 73, 12, 2, '#8d97aa'); }
+    if (wi === 2) { R(g, x0 + 60, 70, 28, 4, '#f2f5fa'); R(g, x0 + 60, 66, 6, 5, '#2f6fb5'); }
+    for (let i = 1; i < 3; i++) R(g, x0 + i * 40, 24, 2, 64, '#c4cad6');
+    R(g, x0 - 5, 88, 130, 4, '#aab1bf');
+  });
+  R(g, 0, 92, HW, 36, '#c9d0dc'); R(g, 0, 124, HW, 4, '#8f98a9');
+  // 천장에 매달린 안내 화면 (글자 없이 색 줄만)
+  [66, 196, 330].forEach(x => {
+    R(g, x + 8, 16, 1, 6, '#475169'); R(g, x + 30, 16, 1, 6, '#475169');
+    R(g, x, 22, 40, 14, '#222a38'); R(g, x, 22, 40, 1, '#475169');
+    for (let i = 0; i < 3; i++) { R(g, x + 3, 25 + i * 4, 10, 2, '#59c07a'); R(g, x + 16, 25 + i * 4, 16, 2, '#f2c744'); R(g, x + 34, 25 + i * 4, 3, 2, i === 1 ? '#e05a4f' : '#59c07a'); }
+  });
+  // 체크인 카운터 3개
+  R(g, 418, 46, 96, 18, '#222a38'); [424, 458, 488].forEach(x => { R(g, x, 49, 22, 3, '#4ad3c2'); R(g, x, 55, 14, 2, '#f2c744'); });
+  [420, 452, 484].forEach(x => {
+    R(g, x, 102, 28, 26, '#aab1bf'); R(g, x, 100, 28, 3, '#e4e8ef'); R(g, x, 118, 28, 1, '#8f98a9');
+    R(g, x + 8, 90, 11, 9, '#2b3340'); R(g, x + 10, 92, 7, 5, '#79b8de'); R(g, x + 12, 99, 3, 2, '#2b3340');
+  });
+  // 벤치 · 화분 · 쓰레기통 · 짐수레
+  [40, 190].forEach(x => {
+    R(g, x, 104, 52, 8, '#24467f'); R(g, x, 112, 52, 4, '#2f6fb5'); R(g, x + 4, 116, 3, 10, '#4a5163'); R(g, x + 45, 116, 3, 10, '#4a5163');
+    [17, 34].forEach(d => R(g, x + d, 104, 1, 12, '#1b3560'));
+  });
+  [10, 396].forEach(x => { R(g, x, 114, 12, 14, '#a86a3c'); R(g, x, 114, 12, 2, '#c08050'); disc(g, x + 6, 104, 6, '#4a9a5a'); disc(g, x + 1, 108, 4, '#3d8a4e'); disc(g, x + 11, 107, 4, '#3d8a4e'); });
+  [130, 300].forEach(x => { R(g, x, 116, 9, 12, '#6b7487'); R(g, x - 1, 114, 11, 3, '#8d97aa'); R(g, x + 2, 120, 5, 1, '#4a5163'); });
+  R(g, 340, 125, 36, 3, '#4a5163'); R(g, 342, 108, 2, 17, '#8d97aa'); R(g, 372, 108, 2, 17, '#8d97aa'); R(g, 342, 108, 32, 2, '#8d97aa');
+  R(g, 346, 112, 12, 13, '#c0453a'); R(g, 360, 116, 11, 9, '#2f6fb5'); R(g, 349, 110, 6, 2, '#2b3340');
+  disc(g, 346, 128, 2, '#2b3340'); disc(g, 370, 128, 2, '#2b3340');
+  // 바닥
+  R(g, 0, FLOOR, HW, 32, '#c9ced8');
+  for (let x = 0; x < HW; x += 24) R(g, x, FLOOR, 1, 32, '#b9bfcb');
+  R(g, 0, 144, HW, 1, '#b9bfcb'); R(g, 0, 130, HW, 3, '#e6eaf0');
+  for (let x = 10; x < 510; x += 60) R(g, x - 6, 136, 46, 3, '#d8dce5');
+  // 관계자 구역 (복도 끝)
+  R(g, 514, 0, 86, FLOOR, '#9aa3b4'); R(g, 512, 14, 3, 114, '#6f7889'); R(g, 514, 124, 86, 4, '#6f7889');
+  R(g, 514, 16, 86, 2, '#6f7889');
+  for (let i = 0; i < 22; i++) R(g, 514 + i * 4, 130, 4, 2, i % 2 ? '#2b3340' : '#f2c744');   // 바닥 경고 띠
+  // 문
+  R(g, 546, 88, 30, 40, '#5b6578'); R(g, 548, 90, 26, 38, '#8d97aa'); R(g, 548, 90, 26, 2, '#a9b2c3');
+  R(g, 553, 112, 16, 2, '#c4cad6'); R(g, 552, 96, 18, 8, '#4a5a73'); R(g, 552, 96, 18, 1, '#79b8de');
+  R(g, 582, 100, 6, 10, '#2b3340'); R(g, 584, 102, 2, 2, '#e05a4f'); R(g, 583, 106, 4, 2, '#6b7385');   // 카드 리더
+  // 경고판: 관계자 외 출입 금지
+  R(g, 531, 52, 60, 30, '#c0272d'); R(g, 533, 54, 56, 26, '#f6f6f6');
+  pixelText(g, '관계자 외', 561, 55, 11, '#c0272d'); pixelText(g, '출입 금지', 561, 67, 11, '#c0272d');
+}
+drawHallway(hg);
+
+// ================= 2. 기장 휴게실 =================
+const RW = 400, RH = 160, OX = 152, OY = 80;
+const rg = makeCtx('room', RW, RH);
+let state = 'sleep';
+
+function buildRoomBg() {
+  const [c, g] = offscreen(RW, RH);
+  R(g, 0, 0, RW, 128, '#d9cdb8'); R(g, 0, 0, RW, 10, '#8c8374'); R(g, 0, 10, RW, 2, '#6e675a');
+  R(g, 0, 98, RW, 30, '#b3a68c'); R(g, 0, 98, RW, 2, '#8f836c'); R(g, 0, 124, RW, 4, '#7a705d');
+  R(g, 198, 12, 2, 10, '#6e675a'); R(g, 184, 22, 30, 5, '#e8e2d2'); R(g, 186, 27, 26, 2, '#fff2b8');          // 천장 등
+  // 문 (복도에서 들어오는 쪽)
+  R(g, 10, 82, 38, 46, '#6e4b28'); R(g, 13, 85, 32, 43, '#2b3340'); R(g, 13, 85, 8, 43, '#8d97aa'); R(g, 21, 85, 1, 43, '#6b7385');
+  R(g, 16, 108, 2, 3, '#c4cad6');
+  // 게시판
+  R(g, 62, 36, 40, 32, '#6e4b28'); R(g, 64, 38, 36, 28, '#b98a54');
+  [[67, 41, 8, 8, '#f2f2f2'], [78, 43, 8, 10, '#f0e08a'], [89, 41, 8, 7, '#9ad0f2'], [69, 53, 9, 8, '#f2b8c8'], [82, 56, 12, 7, '#f2f2f2']].forEach(([x, y, w, h, col]) => { R(g, x, y, w, h, col); R(g, x + Math.floor(w / 2), y, 1, 1, '#c0272d'); });
+  // 창문 + 블라인드
+  R(g, 112, 28, 86, 50, '#6e4b28'); R(g, 115, 31, 80, 44, '#9fd3ee');
+  for (let y = 31; y < 55; y += 4) { R(g, 115, y, 80, 2, '#efe9d9'); R(g, 115, y + 2, 80, 1, '#bcb39c'); }
+  R(g, 152, 31, 3, 44, '#6e4b28'); R(g, 108, 78, 94, 3, '#8f836c');
+  // 사물함
+  for (let i = 0; i < 3; i++) {
+    const x = 290 + i * 20; R(g, x, 72, 18, 56, '#6f7f99'); R(g, x + 1, 73, 16, 54, '#8393ad');
+    for (let k = 0; k < 3; k++) R(g, x + 4, 77 + k * 3, 10, 1, '#6f7f99'); R(g, x + 13, 100, 2, 6, '#e4e8ef');
+  }
+  // 화분
+  R(g, 364, 116, 14, 12, '#a86a3c'); R(g, 364, 116, 14, 2, '#c08050'); disc(g, 371, 106, 6, '#4a9a5a'); disc(g, 365, 110, 4, '#3d8a4e'); disc(g, 377, 109, 4, '#3d8a4e');
+  // 바닥 (나무)
+  R(g, 0, 128, RW, 32, '#8a6b4a');
+  const rnd = mulberry32(9);
+  for (let y = 128; y < 160; y += 8) { R(g, 0, y, RW, 1, '#765a3e'); for (let k = 0; k < 5; k++) R(g, Math.floor(rnd() * RW), y, 1, 8, '#765a3e'); }
+  R(g, 0, 128, RW, 2, '#a38059');
+  R(g, 150, 136, 130, 16, '#7a3b46'); R(g, 153, 139, 124, 10, '#8f4a56');                                        // 카펫
+  // 테이블 (캐릭터 쪽으로 놓인 긴 책상)
+  R(g, 172, 121, 3, 7, '#6f4726'); R(g, 241, 121, 3, 7, '#6f4726');
+  R(g, 172, 119, 72, 2, '#6f4726'); R(g, 170, 116, 76, 3, '#8a5a32'); R(g, 170, 116, 76, 1, '#a9763f');
+  R(g, 196, 111, 5, 5, '#d7dde6'); R(g, 201, 112, 2, 3, '#d7dde6'); R(g, 197, 111, 3, 1, '#6b3a1e');           // 커피잔
+  R(g, 227, 110, 10, 4, '#f1f1f1'); R(g, 226, 114, 12, 2, '#1b1b1b'); R(g, 236, 115, 6, 1, '#1b1b1b'); R(g, 230, 111, 3, 2, '#e0b13a'); // 기장 모자
+  // 쓰레기통
+  R(g, 262, 116, 9, 12, '#6b7487'); R(g, 261, 114, 11, 3, '#8d97aa');
+  return c;
+}
+const ROOM_BG = buildRoomBg();
+
+function buildCaptain(eye) {   // eye: 0 감음 · 1 반쯤 뜸 (머리는 항상 그대로)
+  // 주인공과 같은 체형(큰 동그란 머리, 몸통 5칸, 팔다리 2칸)으로 의자에 앉아 테이블에 엎드려 자는 모습
+  const [c, g] = offscreen(64, 52);
+  const NAVY = '#2f4a8a', NAVY2 = '#3d5fa8', DARK = '#22386b', DARKER = '#1a2c58', GOLD = '#f0c04a', SKIN = '#f6d2b0', HAIR = '#c3c7cf';
+  R(g, 2, 29, 2, 14, '#7a5535'); R(g, 4, 41, 11, 2, '#8a6240'); R(g, 5, 43, 2, 5, '#7a5535'); R(g, 12, 43, 2, 5, '#7a5535');   // 의자
+  R(g, 18, 41, 2, 5, DARKER); R(g, 19, 46, 4, 2, '#2b3340');                                                                    // 먼 쪽 다리
+  R(g, 7, 39, 11, 2, DARK); R(g, 16, 41, 2, 5, DARK); R(g, 16, 46, 5, 2, '#2b3340');                                           // 허벅지(의자 위) + 정강이 + 신발
+  fillPoly(g, [[6, 37], [10, 41], [16, 35], [12, 32]], NAVY);                                                                   // 몸통: 앞으로 숙임
+  fillPoly(g, [[6.8, 36.2], [10.4, 39.8], [11.7, 38.6], [8.2, 35]], '#14181f'); R(g, 9, 37, 2, 1, GOLD);                       // 허리띠
+  R(g, 12, 33, 3, 1, GOLD);                                                                                                     // 견장
+  R(g, 14, 34, 13, 2, NAVY2); R(g, 22, 34, 1, 2, GOLD); R(g, 24, 34, 1, 2, GOLD); R(g, 27, 34, 2, 2, '#f4f5f7');               // 테이블 위에 올린 팔 + 소매 줄 + 하얀 네모 손
+  const cxh = 16.5, cyh = 29.5;                                                                         // 머리 (바로 몸통 앞)
+  const hx0 = Math.round(cxh - 4), hy0 = Math.round(cyh - 4);            // 모서리만 둥근 직사각형 머리 (가로 9 × 세로 8)
+  for (let j = 0; j < 8; j++) for (let i = 0; i < 9; i++) {
+    if ((i === 0 || i === 8) && (j === 0 || j === 7)) continue;
+    R(g, hx0 + i, hy0 + j, 1, 1, (j < 2 || i < 2) ? HAIR : SKIN);       // 위 두 줄 + 뒤 두 줄은 머리카락
+  }
+  R(g, Math.round(cxh) - 1, Math.round(cyh - 3.8) - 1, 1, 1, HAIR);                                                              // 삐죽 머리카락
+  const ex0 = Math.round(cxh + 0.5), ey0 = Math.round(cyh);
+  if (eye === 0) R(g, ex0, ey0, 2, 1, '#2b3340');                                                                              // 감은 눈
+  else { R(g, ex0, ey0 - 1, 2, 1, '#2b3340'); R(g, ex0, ey0, 2, 1, '#ffffff'); R(g, ex0 + 1, ey0, 1, 1, '#2b3340'); R(g, ex0, ey0 - 2, 2, 1, '#6b6f75'); } // 반쯤 뜬 눈 + 찌푸린 눈썹
+  R(g, Math.round(cxh + 1.5), Math.round(cyh + 2), 2, 1, '#f08a8a');                                                            // 볼
+  outlineCanvas(c, '#2b3340');
+  return c;
+}const CAP = [buildCaptain(0), buildCaptain(1)];
+
+function drawKeys(g, x, y) {                    // 허리띠에 묶은 열쇠고리 (기장 허리춤)
+  R(g, x, y - 2, 1, 3, '#8d97aa');
+  R(g, x - 1, y, 4, 1, '#c8ccd4'); R(g, x - 1, y + 1, 1, 2, '#c8ccd4'); R(g, x + 2, y + 1, 1, 2, '#c8ccd4'); R(g, x - 1, y + 3, 4, 1, '#c8ccd4');
+  R(g, x - 2, y + 4, 2, 5, '#e0b13a'); R(g, x - 2, y + 7, 1, 1, '#b8932a'); R(g, x + 1, y + 4, 2, 4, '#f2c744'); R(g, x + 2, y + 6, 1, 1, '#b8932a');
+}
+function drawClock(g, cx, cy, ring, t, part) {   // part: 'body' 시계 몸통 · 'fx' 울리는 표시 (없으면 둘 다)
+  const s = ring ? (Math.floor(t * 30) % 2 ? -1 : 1) : 0;
+  if (part !== 'fx') {
+    R(g, cx - 4 + s, cy + 5, 1, 2, '#2b3340'); R(g, cx + 3 + s, cy + 5, 1, 2, '#2b3340');                // 다리
+    disc(g, cx - 3 + s, cy - 5, 2, '#2b3340'); disc(g, cx - 3 + s, cy - 5, 1, '#e0b13a');                 // 종
+    disc(g, cx + 3 + s, cy - 5, 2, '#2b3340'); disc(g, cx + 3 + s, cy - 5, 1, '#e0b13a');
+    R(g, cx + s, cy - 8, 1, 2, '#2b3340');
+    disc(g, cx + s, cy, 6, '#2b3340'); disc(g, cx + s, cy, 5, '#c0453a'); disc(g, cx + s, cy, 4, '#f6efe0');
+    R(g, cx + s, cy - 3, 1, 3, '#2b3340'); R(g, cx + s, cy, 3, 1, '#2b3340');
+  }
+  if (ring && part !== 'body') {                                                                        // 울리는 표시
+    const a = Math.floor(t * 10) % 2, col = a ? '#e05a4f' : '#f2c744';
+    [[-1, 1], [1, 1]].forEach(([d]) => { for (let k = 0; k < 2; k++) { const ox = d * (9 + k * 4 + a); R(g, cx + ox, cy - 4, 1, 2, col); R(g, cx + ox + d, cy - 1, 1, 3, col); R(g, cx + ox, cy + 3, 1, 2, col); } });
+  }
+}
+// 열쇠고리 그림 + 강조용 흰 윤곽선 그림 (윤곽선만 있고 속은 비어 있음)
+const KX = 4, KY = 4;
+function buildKeys() { const [c, g] = offscreen(10, 16); drawKeys(g, KX, KY); return c; }
+const KEYS_PLAIN = buildKeys();
+const KEYS_HI = (() => {
+  const c = buildKeys(); outlineCanvas(c, '#ffffff');
+  const g = c.getContext('2d'); g.globalCompositeOperation = 'destination-out'; g.drawImage(KEYS_PLAIN, 0, 0);
+  return c;
+})();function drawZ(g, x, y, s, col) { R(g, x, y, s, 1, col); R(g, x + s - 1, y + 1, 1, 1, col); R(g, x + Math.floor(s / 2), y + Math.floor(s / 2), 1, 1, col); R(g, x, y + s - 1, 1, 1, col); R(g, x, y + s, s, 1, col); }
+
+const DIM = 'rgba(10,14,32,0.60)';   // 불 꺼진 방 (전등 모양은 그대로 두고 방 전체를 어둡게)
+function drawRoom(t) {
+  const g = rg;
+  g.drawImage(ROOM_BG, 0, 0);
+  const ring = state === 'ring';
+  const eye = ring ? Math.floor(t * 4) % 2 : 0;                    // 알람이 울리면 감음 ↔ 반쯤, 두 장면만 깜박깜박
+  g.drawImage(CAP[eye], OX, OY);
+  if (state !== 'stolen') g.drawImage(KEYS_PLAIN, OX + 8 - KX, OY + 39 - KY);
+  drawClock(g, 218, 109, ring, t, 'body');
+  if (!ring) for (let i = 0; i < 3; i++) {                                                                // 자는 숨소리 Zzz
+    const k = (t * 0.5 + i / 3) % 1; drawZ(g, Math.round(174 + k * 12 + i * 2), Math.round(100 - k * 22), 3 + i, 'rgba(255,255,255,' + (1 - k).toFixed(2) + ')');
+  }
+  if (!ring) { const br = 1 + Math.round(2 * Math.abs(Math.sin(t * 1.5))); disc(g, OX + 21 + br, OY + 31, br + 1, '#2b3340'); disc(g, OX + 21 + br, OY + 31, br, '#e6f3ff'); }   // 코 풍선
+  g.fillStyle = DIM; g.fillRect(0, 0, RW, RH);                                                             // 불 끄기
+  if (ring) drawClock(g, 218, 109, true, t, 'fx');                                                         // 어두워도 울림 표시는 밝게
+  if (state !== 'stolen' && Math.floor(t * 2) % 2 === 0) g.drawImage(KEYS_HI, OX + 8 - KX, OY + 39 - KY);  // 열쇠 흰 윤곽선: 켜졌다 꺼졌다
+  if (ring && Math.floor(t * 6) % 2 === 0) { g.fillStyle = 'rgba(255,70,70,0.10)'; g.fillRect(0, 0, RW, RH); }
+}
+[['b1', 'sleep'], ['b2', 'ring'], ['b3', 'stolen']].forEach(([id, st]) => {
+  $(id).addEventListener('click', () => { state = st; ['b1', 'b2', 'b3'].forEach(b => $(b).classList.toggle('on', b === id)); });
+});
+
+// ================= 실행 =================
+function fit() {
+  const sr = Math.max(1, Math.min(3, Math.floor((innerWidth - 40) / RW)));
+  $('room').style.width = RW * sr + 'px'; $('room').style.height = RH * sr + 'px';
+  $('hall').style.width = HW * 2 + 'px'; $('hall').style.height = HH * 2 + 'px';
+}
+addEventListener('resize', fit); fit();
+function loop(now) { drawRoom(now / 1000); requestAnimationFrame(loop); }
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
