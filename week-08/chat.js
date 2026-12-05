@@ -19,7 +19,14 @@
 //     drawing/{문제번호}/{획 번호}   그림 한 획 { c: 색, w: 굵기, p: "x,y x,y …" (0~1000 칸) }
 //     scores/{uid}         점수 (맞히면 1 오름)
 //     typing/{uid} = true  대화창에 쓰는 중 (멈추면 3초 뒤, 보내거나 탭을 닫으면 지움)
+//     info = { pub, lobbyId }  공개 방인지, 로비 방 목록에서 이 방의 번호
 // 방 안의 값(members · online · messages · state)은 그 방 사람만 읽을 수 있다.
+//
+// 방 목록 (로비)
+//   보안 규칙상 rooms 전체를 훑어 읽을 수 없어서, 코드 "0000" 인 로비 방을 하나 두고 페이지를 열면 모두 그 방에 들어간다.
+//   로비 방의 state/rooms/{번호} 에 방 목록을 적는다.
+//     { pub, code(공개 방만), host(만든 사람 별명), at(서버 시각), here/{uid}/{연결} = true(지금 그 방에 있는 탭) }
+//   공개 방의 번호는 방 코드, 비공개 방은 코드와 상관없는 자동 번호라서 목록에서 코드가 보이지 않는다.
 //
 // "화면에는 서버가 받아 준 값만 보인다"
 //   Firebase 는 내가 쓴 값을 서버 답보다 먼저 화면 쪽에 알려 준다. 그래서
@@ -63,6 +70,9 @@ const db = getDatabase(app);
 let myUid = null;
 let connected = false; // 지금 서버와 이어져 있는지
 let room = null;       // 지금 들어가 있는 방
+const LOBBY = "0000";  // 로비 방 코드 (방 만들기에서는 0 을 쓰지 않아서 겹치지 않는다)
+const lobby = { h: null, entries: {} };
+const ID_RE = /^[A-Za-z0-9_-]{1,40}$/;
 
 const roomPath = (code) => `apps/${APP_ID}/rooms/${code}`;
 const roomRef = (code, sub) => ref(db, sub ? `${roomPath(code)}/${sub}` : roomPath(code));
@@ -123,15 +133,73 @@ function makeCode() {
   return Array.from(n, (x) => CODE_CHARS[x % CODE_CHARS.length]).join("");
 }
 
-export async function createRoom() {
-  for (let i = 0; i < 10; i++) {
-    const code = makeCode();
-    const owner = await get(roomRef(code, "owner"));
+// 공개 방은 목록에서 눌러 바로 들어가고, 비공개 방은 목록에 코드가 안 보여서 코드를 쳐야 들어간다.
+export async function createRoom(pub, rawName) {
+  const name = String(rawName || "").trim();
+  if (name.length < 1 || name.length > NAME_MAX) throw badInput(`별명을 먼저 적어 주세요. (1~${NAME_MAX}글자)`);
+  let code = null;
+  for (let i = 0; i < 10 && !code; i++) {
+    const c = makeCode();
+    const owner = await get(roomRef(c, "owner"));
     if (owner.exists()) continue; // 이미 있는 코드면 다시 고른다
-    await set(roomRef(code, "owner"), myUid);
-    return code;
+    await set(roomRef(c, "owner"), myUid);
+    code = c;
   }
-  throw badInput("빈 방 코드를 찾지 못했어요. 한 번 더 눌러 주세요.");
+  if (!code) throw badInput("빈 방 코드를 찾지 못했어요. 한 번 더 눌러 주세요.");
+  await set(roomRef(code, `members/${myUid}`), { name });
+  const lobbyId = pub ? code : push(roomRef(LOBBY, "state/rooms")).key;
+  await runTransaction(roomRef(LOBBY, `state/rooms/${lobbyId}`), (cur) => {
+    if (cur) return; // 이미 있으면 그대로
+    const entry = { pub: !!pub, host: name, at: serverTimestamp() };
+    if (pub) entry.code = code;
+    return entry;
+  }, { applyLocally: false });
+  await set(roomRef(code, "state/info"), { pub: !!pub, lobbyId });
+  return code;
+}
+
+// ── 로비: 페이지를 열면 저절로 들어가서 방 목록을 받는다 ──
+// h = { onRooms(list), onError(e) }
+export async function joinLobby(h) {
+  lobby.h = h;
+  const owner = await get(roomRef(LOBBY, "owner"));
+  if (!owner.exists()) {
+    try { await set(roomRef(LOBBY, "owner"), myUid); } // 아무도 안 만들었으면 내가 만든다
+    catch (e) { if (!(await get(roomRef(LOBBY, "owner"))).exists()) throw e; } // 동시에 누가 만들었으면 괜찮다
+  }
+  await set(roomRef(LOBBY, `members/${myUid}`), { name: "로비" });
+  onValue(roomRef(LOBBY, "state/rooms"), (s) => {
+    lobby.entries = s.val() || {};
+    emitLobby();
+  }, (e) => h.onError(e));
+}
+
+const LIST_MAX = 30;
+function emitLobby() {
+  if (!lobby.h) return;
+  const list = [];
+  for (const [id, v] of Object.entries(lobby.entries)) {
+    if (!ID_RE.test(id) || !v || typeof v !== "object") continue;
+    const pub = v.pub === true && typeof v.code === "string" && CODE_RE.test(v.code);
+    const here = v.here && typeof v.here === "object" ? v.here : {};
+    let count = 0;
+    for (const [uid, conns] of Object.entries(here)) {
+      let keys = Object.keys(conns || {});
+      // 내 연결은 서버가 받아 준 뒤에만 센다
+      if (uid === myUid && room && room.lobbyId === id && room.hereRef) keys = keys.filter((k) => k !== room.hereRef.key || room.hereOk);
+      if (keys.length) count++;
+    }
+    list.push({
+      id, pub,
+      code: pub ? v.code : "",
+      host: str(v.host, NAME_MAX) || "(이름 없음)",
+      at: Number.isFinite(v.at) ? v.at : 0,
+      count,
+      mine: !!room && room.lobbyId === id,
+    });
+  }
+  list.sort((a, b) => (b.count - a.count) || (b.at - a.at));
+  lobby.h.onRooms(list.slice(0, LIST_MAX));
 }
 
 // ── ② 방 코드와 별명으로 들어가기 ──
@@ -140,6 +208,7 @@ export async function joinRoom(rawCode, rawName, h) {
   const code = String(rawCode || "").trim().toUpperCase();
   const name = String(rawName || "").trim();
   if (!CODE_RE.test(code)) throw badInput("방 코드는 영어 대문자와 숫자 네 글자예요.");
+  if (code === LOBBY) throw badInput("0000 은 방 목록용이라 들어갈 수 없어요.");
   if (name.length < 1 || name.length > NAME_MAX) throw badInput(`별명은 1~${NAME_MAX}글자로 적어 주세요.`);
 
   const owner = await get(roomRef(code, "owner"));
@@ -158,8 +227,10 @@ export async function joinRoom(rawCode, rawName, h) {
     scoresKey: "", typingKey: "",
     typingRef: roomRef(code, `state/typing/${myUid}`), typingOn: false,
     revealing: null, // 저절로 초성 공개를 이미 시도한 문제 번호
+    lobbyId: null, hereRef: null, hereOk: false, // 로비 목록의 "지금 n명" 에 이 탭을 올린다
   };
   room = r;
+  emitLobby();
 
   // ③ 사람들: members(별명)와 online(열린 탭)을 합쳐서 알려 준다
   r.unsubs.push(onValue(roomRef(code, "members"), (s) => {
@@ -188,6 +259,13 @@ export async function joinRoom(rawCode, rawName, h) {
     if (scoresKey !== r.scoresKey) { r.scoresKey = scoresKey; emitPeople(r); }
     emitGame(r);
     emitTyping(r, false);
+    const info = r.state.info;
+    if (info && ID_RE.test(info.lobbyId) && r.lobbyId !== info.lobbyId) {
+      r.lobbyId = info.lobbyId;
+      r.hereRef = push(roomRef(LOBBY, `state/rooms/${r.lobbyId}/here/${myUid}`));
+      emitLobby();
+      if (connected) registerHere(r);
+    }
   }, (e) => h.onError(e)));
 
   if (connected) registerConn(r);
@@ -202,6 +280,18 @@ async function registerConn(r) {
     await onDisconnect(r.typingRef).remove(); // 탭이 닫히면 "쓰는 중" 도 지운다
     await set(r.connRef, true);
     if (room === r) { r.connOk = true; emitPeople(r); emitGame(r); }
+    if (r.hereRef) registerHere(r);
+  } catch (e) {
+    if (room === r) r.h.onError(e);
+  }
+}
+
+async function registerHere(r) {
+  r.hereOk = false;
+  try {
+    await onDisconnect(r.hereRef).remove();
+    await set(r.hereRef, true);
+    if (room === r) { r.hereOk = true; emitLobby(); }
   } catch (e) {
     if (room === r) r.h.onError(e);
   }
@@ -324,6 +414,7 @@ function emitGame(r) {
     canStart: !active || (!iAmDrawer && !drawerOnline),
     myAnswer,
     hint,
+    pub: r.state.info ? r.state.info.pub === true : null, // 공개 방인지 (예전에 만든 방은 null)
   });
 }
 
@@ -551,6 +642,7 @@ async function leaveRoom() {
     await onDisconnect(r.typingRef).cancel();
     await remove(r.connRef);
     if (r.typingOn) await remove(r.typingRef);
+    if (r.hereRef) { await onDisconnect(r.hereRef).cancel(); await remove(r.hereRef); }
   } catch { /* 이미 끊겼으면 서버가 지운다 */ }
 }
 
@@ -560,6 +652,7 @@ addEventListener("pagehide", () => {
   if (room) {
     remove(room.connRef).catch(() => {});
     if (room.typingOn) { room.typingOn = false; remove(room.typingRef).catch(() => {}); }
+    if (room.hereRef) remove(room.hereRef).catch(() => {});
   }
   goOffline(db);
 });

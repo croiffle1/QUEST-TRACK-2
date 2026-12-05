@@ -73,8 +73,33 @@
   .icon-btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
   .icon-btn svg { width: 24px; height: 24px; flex: none; }
 
-  #newCode { font-size: 0.95rem; color: var(--muted); margin: 10px 0 0; }
-  #newCode b { font-size: 1.6rem; letter-spacing: 0.2em; color: var(--coral-text); }
+  /* 방 만들기 · 들어가기 · 방 목록 */
+  h3 { font-size: 1rem; margin: 0 0 8px; }
+  .name-label { max-width: 360px; margin-bottom: 14px; }
+  .start-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  .sub { border: 2px dashed var(--line); border-radius: 14px; padding: 12px 14px; }
+  .sub .row { margin-top: 6px; }
+  .seg { display: inline-flex; gap: 6px; padding: 4px; border-radius: 14px; background: var(--soft); margin-bottom: 4px; }
+  .seg label { flex: none; white-space: nowrap; flex-direction: row; align-items: center; gap: 6px; padding: 6px 14px; border-radius: 10px; cursor: pointer; color: var(--text); font-size: 0.95rem; font-weight: 700; min-height: 40px; }
+  .seg input { accent-color: var(--coral); margin: 0; width: 18px; height: 18px; min-height: 0; padding: 0; flex: none; }
+  .seg label:has(input:checked) { background: var(--card); box-shadow: 0 3px 0 var(--soft-deep); }
+  .seg label:has(input:focus-visible) { outline: 3px solid var(--text); }
+  #pubHint { margin: 4px 0 0; font-size: 0.9rem; color: var(--muted); }
+  #roomsBox { margin-top: 14px; }
+  #rooms { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 270px), 1fr)); gap: 10px; }
+  #rooms li { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border: 2px solid var(--line); border-radius: 14px; background: #fff; min-width: 0; }
+  #rooms li.mine { border-color: var(--coral); }
+  #rooms li.empty { grid-column: 1 / -1; border-style: dashed; background: none; color: var(--muted); justify-content: center; }
+  .rinfo { flex: 1; min-width: 0; }
+  .rtitle { font-weight: 800; overflow-wrap: anywhere; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+  .rsub { font-size: 0.85rem; color: var(--muted); overflow-wrap: anywhere; }
+  .rsub b { color: var(--coral-text); letter-spacing: 0.12em; }
+  .kind { flex: none; display: inline-flex; align-items: center; gap: 4px; font-size: 0.8rem; font-weight: 800; padding: 2px 8px; border-radius: 999px; }
+  .kind.pub { background: var(--coral-soft); color: var(--coral-text); }
+  .kind.priv { background: #e6eaf3; color: var(--text); }
+  .kind svg { width: 14px; height: 14px; }
+  #rooms button { flex: none; min-height: 40px; padding: 6px 14px; }
+  .here-tag { font-size: 0.8rem; font-weight: 800; color: var(--coral-text); white-space: nowrap; }
 
   /* 방 안: 사람 · 그림판 · 대화 */
   #roomArea { display: none; gap: 14px; grid-template-columns: 210px minmax(0, 1fr) 330px; grid-template-areas: "people game chat"; align-items: start; }
@@ -176,6 +201,7 @@
   }
   @media (max-width: 720px) {
     main { padding: 12px 16px; }
+    .start-grid { grid-template-columns: 1fr; }
     #roomArea { grid-template-columns: minmax(0, 1fr); grid-template-areas: "game" "chat" "people"; }
     #messages { height: 45vh; }
     .tools-gap { display: none; }
@@ -194,25 +220,40 @@
 
   <section class="card" aria-labelledby="startTitle">
     <h2 id="startTitle">방 만들기 · 들어가기</h2>
-    <div class="row">
-      <button id="createBtn" class="soft" type="button" disabled>방 만들기</button>
+    <label class="name-label">내 별명 (1~10글자)
+      <input id="name" maxlength="10" autocomplete="off" placeholder="예: 바다" required>
+    </label>
+    <div class="start-grid">
+      <div class="sub">
+        <h3>새 방 만들기</h3>
+        <div class="seg" role="radiogroup" aria-label="방 종류">
+          <label><input type="radio" name="pub" value="1" checked> 공개 방</label>
+          <label><input type="radio" name="pub" value="0"> 비공개 방</label>
+        </div>
+        <p id="pubHint"></p>
+        <div class="row"><button id="createBtn" type="button" disabled>방 만들기</button></div>
+      </div>
+      <form id="joinForm" class="sub" novalidate>
+        <h3>코드로 들어가기</h3>
+        <div class="row">
+          <label>방 코드 (네 글자)
+            <input id="code" maxlength="4" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="ABCD" required>
+          </label>
+          <button id="joinBtn" type="submit" disabled>들어가기</button>
+        </div>
+      </form>
     </div>
-    <p id="newCode" hidden></p>
-    <form id="joinForm" class="row" style="margin-top:14px" novalidate>
-      <label>방 코드 (네 글자)
-        <input id="code" maxlength="4" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="ABCD" required>
-      </label>
-      <label>별명 (1~10글자)
-        <input id="name" maxlength="10" autocomplete="off" placeholder="예: 바다" required>
-      </label>
-      <button id="joinBtn" type="submit" disabled>들어가기</button>
-    </form>
+    <div id="roomsBox">
+      <h3>지금 있는 방</h3>
+      <ul id="rooms" aria-live="polite"><li class="empty">방 목록을 불러오는 중…</li></ul>
+    </div>
   </section>
 
   <div id="roomArea">
     <section id="peopleCard" class="card" aria-labelledby="peopleTitle">
       <h2 id="peopleTitle">방에 있는 사람 · 점수</h2>
       <p id="roomTitle"></p>
+      <p id="roomKind" class="rsub" style="margin:-6px 0 10px"></p>
       <ul id="people"></ul>
     </section>
 
@@ -292,7 +333,7 @@
 <script type="module">
 import {
   start, createRoom, joinRoom, sendMessage, startRound, endRound, clearDrawing, beginStroke,
-  revealChosung, requestHint, setTyping, explainError, CODE_RE, TEXT_MAX,
+  revealChosung, requestHint, setTyping, joinLobby, explainError, CODE_RE, TEXT_MAX, NAME_MAX,
 } from "./chat.js";
 
 const $ = (id) => document.getElementById(id);
@@ -337,6 +378,66 @@ function timeText(at) {
   const hm = d.toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit" });
   return d.toDateString() === now.toDateString() ? hm : `${d.getMonth() + 1}/${d.getDate()} ${hm}`;
 }
+
+// ── 방 목록 (공개 방은 눌러서 바로, 비공개 방은 코드를 쳐야) ──
+const LOCK_SVG = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>`;
+function renderRooms(list) {
+  const ul = $("rooms");
+  ul.textContent = "";
+  if (!list.length) {
+    ul.append(el("li", "empty", "아직 만들어진 방이 없어요. 위에서 첫 방을 만들어 보세요."));
+    return;
+  }
+  for (const r of list) {
+    const li = el("li", r.mine ? "mine" : "");
+    const kind = el("span", "kind " + (r.pub ? "pub" : "priv"));
+    if (r.pub) kind.textContent = "공개";
+    else { kind.innerHTML = LOCK_SVG; kind.append("비공개"); }
+    const info = el("div", "rinfo");
+    const title = el("div", "rtitle");
+    title.append(kind, el("span", "", `${r.host} 님의 방`));
+    info.append(title);
+    const sub = el("div", "rsub");
+    if (r.pub) { sub.append("코드 ", el("b", "", r.code), ` · ${r.count}명 있음`); }
+    else sub.textContent = `${r.count}명 있음 · 코드를 입력해야 들어가요`;
+    info.append(sub);
+    li.append(info);
+    if (r.mine) li.append(el("span", "here-tag", "지금 여기"));
+    else if (r.pub) {
+      const b = el("button", "", "들어가기");
+      b.type = "button";
+      b.setAttribute("aria-label", `${r.host} 님의 공개 방 ${r.code} 들어가기`);
+      b.addEventListener("click", () => {
+        if (!needName()) return;
+        enter(r.code, $("name").value);
+      });
+      li.append(b);
+    } else {
+      const b = el("button", "soft", "코드 입력");
+      b.type = "button";
+      b.addEventListener("click", () => { $("code").focus(); });
+      li.append(b);
+    }
+    ul.append(li);
+  }
+}
+
+function needName() {
+  const n = $("name").value.trim();
+  if (n.length >= 1 && n.length <= NAME_MAX) return true;
+  showError(`별명을 먼저 적어 주세요. (1~${NAME_MAX}글자)`);
+  $("name").focus();
+  return false;
+}
+
+function updatePubHint() {
+  const pub = document.querySelector('input[name="pub"]:checked').value === "1";
+  $("pubHint").textContent = pub
+    ? "공개 방은 아래 목록에서 누구나 눌러 바로 들어와요."
+    : "비공개 방은 목록에 코드가 안 보여요. 코드를 아는 친구만 들어와요.";
+}
+for (const r of document.querySelectorAll('input[name="pub"]')) r.addEventListener("change", updatePubHint);
+updatePubHint();
 
 // ── 사람 · 점수 ──
 function renderPeople() {
@@ -510,6 +611,9 @@ function renderGame() {
 
   const r = g && g.round;
   if (r && g.active) lastActiveId = r.id;
+  $("roomKind").textContent = !g || g.pub == null ? ""
+    : g.pub ? "공개 방 · 목록에서 누구나 들어올 수 있어요"
+    : "비공개 방 · 위의 코드를 아는 친구만 들어와요";
   if (!r) {
     status.textContent = "아직 문제가 없어요. 누구나 아래에서 새 문제를 낼 수 있어요.";
   } else if (g.active && g.iAmDrawer) {
@@ -646,23 +750,21 @@ async function enter(code, name) {
   }
 }
 
-// ── 방 만들기 ──
+// ── 방 만들기: 공개/비공개를 골라 만들고 곧바로 들어간다 ──
 $("createBtn").addEventListener("click", async () => {
   clearError();
+  if (!needName()) return;
+  const pub = document.querySelector('input[name="pub"]:checked').value === "1";
   setBusy(true);
+  let code = null;
   try {
-    const code = await createRoom();
-    const p = $("newCode");
-    p.textContent = "새 방 코드: ";
-    p.append(el("b", "", code), " — 친구에게 알려 주고, 별명을 적고 들어가기를 누르세요.");
-    p.hidden = false;
-    $("code").value = code;
-    $("name").focus();
+    code = await createRoom(pub, $("name").value);
   } catch (e) {
     showError(e);
   } finally {
     setBusy(false);
   }
+  if (code) await enter(code, $("name").value);
 });
 
 $("code").addEventListener("input", (e) => {
@@ -672,6 +774,8 @@ $("code").addEventListener("input", (e) => {
 $("joinForm").addEventListener("submit", (e) => {
   e.preventDefault();
   if (!ready) return;
+  clearError();
+  if (!needName()) return;
   enter($("code").value, $("name").value);
 });
 
@@ -720,6 +824,11 @@ try {
   ready = true;
   $("status").textContent = "연결됨";
   setBusy(false);
+  joinLobby({ onRooms: renderRooms, onError: showError }).catch((e) => {
+    $("rooms").textContent = "";
+    $("rooms").append(el("li", "empty", "방 목록을 불러오지 못했어요."));
+    showError(e);
+  });
   // 주소에 방 코드가 있고 별명을 기억하고 있으면 곧바로 다시 들어간다
   if (CODE_RE.test(hashCode) && savedName) enter(hashCode, savedName);
 } catch (e) {
