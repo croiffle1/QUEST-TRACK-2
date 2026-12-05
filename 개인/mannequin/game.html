@@ -362,7 +362,8 @@ addEventListener('blur', () => { for (const k in keys) keys[k] = false; });
 addEventListener('pointerdown', () => onPress('Click'));
 
 // ---------- 상태 ----------
-let phase = 'title';          // title(검은 화면) → help(WASD 안내) → ring(전화 울림) → reveal(검은 화면 걷힘) → play
+let phase = 'title';          // title(검은 화면) → ring(전화 울림) → reveal(검은 화면 걷힘, 이때 WASD 안내가 보이기 시작) → play
+let hintMovedAt = null;       // 처음 움직인 시각 (WASD 안내를 서서히 지우는 기준)
 let phaseT = 0;               // 이 단계가 시작된 뒤 지난 시간(초)
 let scene = 'hall';           // hall(공항 안 복도) | room(기장 휴게실)
 let time = 0;
@@ -370,7 +371,7 @@ let camX = 0;
 let transition = null;        // 장면 전환 중이면 { stage:'out'|'in', t }
 let fade = 0;                 // 장면 전환용 검은 막 (0~1)
 const me = { x: 60, y: 138, dir: 'right', frame: 0, t: 0, moving: false };
-const room = { t: 0, alarm: 'wait', keys: true, msg: '', msgT: 0 };   // alarm: wait(5초 기다림) → ring(울림) → off(끔)
+const room = { t: 0, alarm: 'wait', keys: true, stolenT: null };      // alarm: wait(5초 기다림) → ring(울림) → off(끔), stolenT: 열쇠를 훔친 뒤 지난 시간(인벤토리가 올라옴)
 
 const CLOCK_X = 218, KEYS_X = 160;                                    // 알람시계 · 기장 허리춤 열쇠고리 위치(방 안 가로)
 const nearClock = () => Math.abs(me.x - CLOCK_X) <= 28;
@@ -379,13 +380,13 @@ const nearKeys = () => Math.abs(me.x - KEYS_X) <= 26;
 function setPhase(p) { phase = p; phaseT = 0; }
 
 function onPress(code) {
-  if (phase === 'title') { setPhase('help'); return; }
+  if (phase === 'title') { setPhase('ring'); return; }
   if (phase !== 'play' || transition || scene !== 'room') return;
   if (code !== 'KeyE') return;
   if (room.alarm === 'ring' && nearClock()) {                         // 알람시계 끄기
     room.alarm = 'off';
   } else if (room.alarm === 'off' && room.keys && nearKeys()) {       // 열쇠고리 훔치기
-    room.keys = false; room.msg = 'steal'; room.msgT = 0;
+    room.keys = false; room.stolenT = 0;
   }
 }
 
@@ -401,8 +402,7 @@ function startTransition() { transition = { stage: 'out', t: 0 }; }
 // ---------- 갱신 ----------
 function update(dt) {
   time += dt; phaseT += dt;
-  if (phase === 'help' && phaseT >= 2.2) setPhase('ring');
-  else if (phase === 'ring' && phaseT >= 3.8) setPhase('reveal');
+  if (phase === 'ring' && phaseT >= 3.8) setPhase('reveal');
   else if (phase === 'reveal' && phaseT >= 1.6) setPhase('play');
   if (phase !== 'play') return;
 
@@ -412,7 +412,7 @@ function update(dt) {
     if (transition.stage === 'out') {
       fade = Math.min(1, transition.t / DUR);
       if (transition.t >= DUR) {                                      // 완전히 까매졌을 때 방으로 바꿈
-        scene = 'room'; me.x = 48; me.y = clamp(me.y, 132, 142); me.dir = 'right'; camX = 0;
+        scene = 'room'; me.x = 48; me.y = clamp(me.y, 132, 140); me.dir = 'right'; camX = 0;
         room.t = 0; transition = { stage: 'in', t: 0 };
       }
     } else {
@@ -426,10 +426,11 @@ function update(dt) {
   const L = keys.KeyA || keys.ArrowLeft, Rr = keys.KeyD || keys.ArrowRight, U = keys.KeyW || keys.ArrowUp, D = keys.KeyS || keys.ArrowDown;
   const vx = (Rr ? 1 : 0) - (L ? 1 : 0), vy = (D ? 1 : 0) - (U ? 1 : 0);
   me.moving = !!(vx || vy);
+  if (me.moving && hintMovedAt === null) hintMovedAt = time;
   if (vx) me.dir = vx > 0 ? 'right' : 'left';
   me.x += vx * 70 * dt; me.y += vy * 40 * dt;
   if (scene === 'hall') { me.x = clamp(me.x, 10, 590); me.y = clamp(me.y, 132, 148); }
-  else { me.x = clamp(me.x, 30, 380); me.y = clamp(me.y, 132, 142); }
+  else { me.x = clamp(me.x, 30, 380); me.y = clamp(me.y, 132, 140); }
   if (me.moving) { me.t += dt; me.frame = Math.floor(me.t / 0.09) % FRAMES; } else { me.t = 0; me.frame = 0; }
 
   if (scene === 'hall') {
@@ -437,7 +438,7 @@ function update(dt) {
   } else {
     room.t += dt;
     if (room.alarm === 'wait' && room.t >= 5) room.alarm = 'ring';   // 문 열고 5초 뒤 알람이 울리기 시작
-    if (room.msg) room.msgT += dt;
+    if (room.stolenT !== null) room.stolenT += dt;
   }
 }
 
@@ -506,8 +507,6 @@ function drawIntro() {
     g.globalAlpha = 0.6 + 0.4 * Math.sin(time * 3);
     drawText('아무 키나 눌러서 시작하기', VW / 2, 70, 12, '#f4f5f7');
     g.globalAlpha = 1;
-  } else if (phase === 'help') {
-    drawText('WASD로 움직이기', VW / 2, 68, 14, '#f4f5f7');
   } else {
     drawPhoneFx(a);
   }
@@ -521,14 +520,35 @@ function drawPrompt() {
     R(g, bx, by, bw, bh, '#14181f'); frameRect(bx, by, bw, bh, '#ffffff');
     g.drawImage(s, bx + 4, by + 2);
   }
-  if (room.msg === 'steal' && room.msgT < 7) {                                     // 열쇠를 훔친 뒤 안내
-    const a = room.msgT > 6 ? 7 - room.msgT : 1;
-    g.globalAlpha = a;
-    R(g, 90, 22, 220, 38, '#14181f'); frameRect(90, 22, 220, 38, '#ffffff');
-    drawText('열쇠고리를 훔쳤다!', VW / 2, 27, 14, '#f2c744');
-    drawText('여기까지가 지금 만든 부분이에요', VW / 2, 46, 9, '#cfd5e3');
-    g.globalAlpha = 1;
+}
+
+// 공항 안 배경이 보이기 시작할 때, 인벤토리가 나올 자리 바로 위에 흰 글씨로 띄우는 조작 안내
+function drawHint() {
+  if (scene !== 'hall') return;
+  let alpha = phase === 'reveal' ? Math.min(1, phaseT / 1.6) : 1;                   // 배경이 보이는 만큼 같이 나타남
+  if (hintMovedAt !== null) alpha *= 1 - clamp((time - hintMovedAt - 1.5) / 1, 0, 1); // 움직이기 시작하면 잠시 뒤 서서히 사라짐
+  if (alpha <= 0) return;
+  g.globalAlpha = alpha;
+  drawText('WASD로 움직이기', VW / 2 + 1, 121, 12, '#000000');                        // 글씨 그림자 (읽기 쉽게)
+  drawText('WASD로 움직이기', VW / 2, 120, 12, '#ffffff');
+  g.globalAlpha = 1;
+}
+
+// 마인크래프트 같은 아래쪽 인벤토리 (3칸). 열쇠를 훔친 순간부터 아래에서 올라오고 첫 칸에 열쇠고리가 들어감
+function drawInventory() {
+  if (room.stolenT === null) return;
+  const SLOT = 18, GAP = 2, N = 3;
+  const slide = Math.pow(Math.max(0, 1 - room.stolenT / 0.4), 2);                    // 아래에서 올라오는 모션
+  const x0 = Math.round((VW - (N * SLOT + (N - 1) * GAP)) / 2), y0 = VH - 2 - SLOT + Math.round(slide * 26);
+  for (let i = 0; i < N; i++) {
+    const x = x0 + i * (SLOT + GAP);
+    R(g, x - 1, y0 - 1, SLOT + 2, SLOT + 2, '#0e0e0e');
+    R(g, x, y0, SLOT, SLOT, '#3a3a3a');
+    R(g, x, y0, SLOT, 1, '#6b6b6b'); R(g, x, y0, 1, SLOT, '#6b6b6b');                // 위 · 왼쪽 밝은 선
+    R(g, x, y0 + SLOT - 1, SLOT, 1, '#222222'); R(g, x + SLOT - 1, y0, 1, SLOT, '#222222');
   }
+  frameRect(x0 - 2, y0 - 2, SLOT + 4, SLOT + 4, '#ffffff');                          // 선택된 첫 칸: 흰 테두리 (모든 칸을 그린 뒤에 그려서 안 가려짐)
+  g.drawImage(KEYS_PLAIN, x0 + Math.round((SLOT - 10) / 2), y0 + 1);                // 첫 칸: 열쇠고리
 }
 
 function draw() {
@@ -543,7 +563,8 @@ function draw() {
   }
   if (fade > 0) { g.fillStyle = 'rgba(0,0,0,' + fade.toFixed(3) + ')'; g.fillRect(0, 0, VW, VH); }
   drawIntro();
-  if (phase === 'play') drawPrompt();
+  if (phase === 'reveal' || phase === 'play') drawHint();
+  if (phase === 'play') { drawInventory(); drawPrompt(); }
 }
 
 // ---------- 실행 ----------
