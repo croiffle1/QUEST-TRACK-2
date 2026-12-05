@@ -9,18 +9,22 @@
 //   online/{uid}/{연결}    지금 열려 있는 탭 하나마다 true (탭이 닫히면 서버가 지움 → 하나라도 있으면 "들어와 있음")
 //   messages/{자동 번호}   uid · name · text(1~200글자) · at(서버 시각)   ← 답도 여기에 쓴다
 //   state                  그림 맞히기 게임 (방 사람 누구나 쓸 수 있음)
-//     round                지금 문제 { id, drawer, drawerName, hash, len, solved?, ended? }
+//     round                지금 문제 { id, drawer, drawerName, hash, len, solved?, ended?, chosung?, hintReq? }
 //                          hash = SHA-256("문제번호:정답") 이라서 정답 글자는 데이터베이스에 없다.
-//                          solved = { uid, name, answer }  맞힌 사람 (먼저 맞힌 한 사람만, transaction 으로 정함)
-//                          ended  = { answer }             낸 사람이 정답을 공개하고 끝냄
+//                          solved  = { uid, name, answer }  맞힌 사람 (먼저 맞힌 한 사람만, transaction 으로 정함)
+//                          ended   = { answer }             낸 사람이 정답을 공개하고 끝냄
+//                          chosung = "ㄱㅇㅇ"               초성 힌트. 정답을 아는 낸 사람 화면만 적을 수 있다
+//                                                           ([초성 공개] 를 누르거나, 힌트 요청이 절반 이상이 되면 저절로)
+//                          hintReq/{uid} = true             힌트를 요청한 사람
 //     drawing/{문제번호}/{획 번호}   그림 한 획 { c: 색, w: 굵기, p: "x,y x,y …" (0~1000 칸) }
 //     scores/{uid}         점수 (맞히면 1 오름)
+//     typing/{uid} = true  대화창에 쓰는 중 (멈추면 3초 뒤, 보내거나 탭을 닫으면 지움)
 // 방 안의 값(members · online · messages · state)은 그 방 사람만 읽을 수 있다.
 //
 // "화면에는 서버가 받아 준 값만 보인다"
 //   Firebase 는 내가 쓴 값을 서버 답보다 먼저 화면 쪽에 알려 준다. 그래서
 //   - 내가 보낸 말, 내 연결, 내가 그린 획은 서버가 "받았다" 고 답한 뒤에만 화면에 넘긴다.
-//   - 문제 내기 · 맞히기 · 점수 · 그림 지우기는 transaction(applyLocally: false)으로 써서 서버가 정한 값만 온다.
+//   - 문제 내기 · 맞히기 · 점수 · 그림 지우기 · 초성 공개 · 힌트 요청은 transaction(applyLocally: false)으로 써서 서버가 정한 값만 온다.
 //   다른 사람 값은 서버에서 온 것이라 바로 넘긴다.
 
 import { initializeApp } from "https://www.gstatic.com/firebasejs/13.4.0/firebase-app.js";
@@ -151,7 +155,9 @@ export async function joinRoom(rawCode, rawName, h) {
     members: {}, online: {}, state: {},
     pending: new Set(), latest: new Map(),     // 서버 답을 기다리는 내 말
     myStrokes: new Set(), confirmed: new Map(), // 내가 그린 획 → 서버가 받아 준 마지막 모양
-    scoresKey: "",
+    scoresKey: "", typingKey: "",
+    typingRef: roomRef(code, `state/typing/${myUid}`), typingOn: false,
+    revealing: null, // 저절로 초성 공개를 이미 시도한 문제 번호
   };
   room = r;
 
@@ -160,7 +166,7 @@ export async function joinRoom(rawCode, rawName, h) {
     r.members = s.val() || {}; emitPeople(r); emitGame(r);
   }, (e) => h.onError(e)));
   r.unsubs.push(onValue(roomRef(code, "online"), (s) => {
-    r.online = s.val() || {}; emitPeople(r); emitGame(r);
+    r.online = s.val() || {}; emitPeople(r); emitGame(r); emitTyping(r, true);
   }, (e) => h.onError(e)));
 
   // ④ 대화: 최근 말부터, 새 말이 오면 곧바로
@@ -181,6 +187,7 @@ export async function joinRoom(rawCode, rawName, h) {
     const scoresKey = JSON.stringify(r.state.scores || {});
     if (scoresKey !== r.scoresKey) { r.scoresKey = scoresKey; emitPeople(r); }
     emitGame(r);
+    emitTyping(r, false);
   }, (e) => h.onError(e)));
 
   if (connected) registerConn(r);
@@ -192,6 +199,7 @@ async function registerConn(r) {
   r.connOk = false;
   try {
     await onDisconnect(r.connRef).remove();
+    await onDisconnect(r.typingRef).remove(); // 탭이 닫히면 "쓰는 중" 도 지운다
     await set(r.connRef, true);
     if (room === r) { r.connOk = true; emitPeople(r); emitGame(r); }
   } catch (e) {
@@ -248,7 +256,28 @@ function cleanRound(v) {
       ? { uid: v.solved.uid, name: str(v.solved.name, NAME_MAX) || "(이름 없음)", answer: str(v.solved.answer, ANSWER_MAX + 20) }
       : null,
     ended: v.ended ? { answer: str(v.ended.answer, ANSWER_MAX + 20) } : null,
+    chosung: str(v.chosung, ANSWER_MAX + 20),
+    hintReq: v.hintReq && typeof v.hintReq === "object" ? Object.keys(v.hintReq) : [],
   };
+}
+
+// 초성: 한글 글자는 첫소리만, 빈칸은 그대로, 그 밖의 글자(영어 · 숫자)는 * 로 가린다
+const CHO = "ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ";
+export function toChosung(text) {
+  return Array.from(String(text || "").normalize("NFC").trim().replace(/\s+/g, " "), (ch) => {
+    const c = ch.charCodeAt(0);
+    if (c >= 0xac00 && c <= 0xd7a3) return CHO[Math.floor((c - 0xac00) / 588)];
+    if (ch === " " || (c >= 0x3131 && c <= 0x314e)) return ch;
+    return "*";
+  }).join("");
+}
+
+// 힌트 요청: 지금 들어와 있는, 문제를 맞히는 사람(낸 사람 빼고) 중 절반 이상이면 초성 공개
+function hintInfo(r, round) {
+  const guessers = Object.keys(r.members).filter((uid) => uid !== round.drawer && isOnline(r, uid));
+  const count = round.hintReq.filter((uid) => guessers.includes(uid)).length;
+  const total = guessers.length;
+  return { count, total, need: Math.max(1, Math.ceil(total / 2)), requested: round.hintReq.includes(myUid) };
 }
 
 function cleanStroke(v) {
@@ -277,6 +306,13 @@ function emitGame(r) {
   const active = !!round && !round.solved && !round.ended;
   const iAmDrawer = !!round && round.drawer === myUid;
   const drawerOnline = !!round && isOnline(r, round.drawer);
+  const myAnswer = round && iAmDrawer ? loadAnswer(round.id) : "";
+  const hint = round ? hintInfo(r, round) : { count: 0, total: 0, need: 1, requested: false };
+  // 낸 사람 화면: 힌트 요청이 절반 이상이 되면 저절로 초성을 공개한다 (정답을 아는 건 낸 사람뿐이라서)
+  if (active && iAmDrawer && myAnswer && !round.chosung && hint.total > 0 && hint.count >= hint.need && r.revealing !== round.id) {
+    r.revealing = round.id;
+    revealChosung().catch((e) => { if (room === r) r.h.onError(e); });
+  }
   r.h.onGame({
     round,
     strokes,
@@ -286,8 +322,58 @@ function emitGame(r) {
     drawerOnline,
     // 새 문제는 지금 문제가 없거나 끝났을 때, 또는 그리던 사람이 나갔을 때 낼 수 있다
     canStart: !active || (!iAmDrawer && !drawerOnline),
-    myAnswer: round && iAmDrawer ? loadAnswer(round.id) : "",
+    myAnswer,
+    hint,
   });
+}
+
+// 대화창에 쓰는 중인 다른 사람 별명들
+function emitTyping(r, force) {
+  if (room !== r || !r.h.onTyping) return;
+  const typing = (r.state && r.state.typing) || {};
+  const names = Object.keys(typing)
+    .filter((uid) => uid !== myUid && typing[uid] === true && r.members[uid] && isOnline(r, uid))
+    .map((uid) => str(r.members[uid].name, NAME_MAX) || "(이름 없음)");
+  const key = names.join("\n");
+  if (!force && key === r.typingKey) return;
+  r.typingKey = key;
+  r.h.onTyping(names);
+}
+
+// ── 쓰는 중 알리기: 바뀔 때만 보낸다 ──
+export function setTyping(on) {
+  const r = room;
+  if (!r || r.typingOn === !!on) return;
+  r.typingOn = !!on;
+  (on ? set(r.typingRef, true) : remove(r.typingRef)).catch((e) => { if (room === r) r.h.onError(e); });
+}
+
+// ── 낸 사람: 초성 공개 ──
+export async function revealChosung() {
+  const r = needRoom();
+  const round = cleanRound(r.state.round);
+  if (!round || round.drawer !== myUid || round.solved || round.ended) throw badInput("지금 문제를 낸 사람만 초성을 공개할 수 있어요.");
+  const answer = loadAnswer(round.id);
+  if (!answer) throw badInput("이 기기에는 정답이 없어서 초성을 만들 수 없어요. 문제를 낸 기기에서 눌러 주세요.");
+  const chosung = toChosung(answer);
+  await runTransaction(roomRef(r.code, "state/round"), (cur) => {
+    const c = cleanRound(cur);
+    if (!c || c.id !== round.id || c.solved || c.ended || c.chosung) return;
+    return { ...cur, chosung };
+  }, { applyLocally: false });
+}
+
+// ── 맞히는 사람: 힌트 요청 ──
+export async function requestHint() {
+  const r = needRoom();
+  const round = cleanRound(r.state.round);
+  if (!round || round.solved || round.ended) throw badInput("지금은 힌트를 요청할 문제가 없어요.");
+  if (round.drawer === myUid) throw badInput("문제를 낸 사람은 힌트를 요청할 수 없어요.");
+  await runTransaction(roomRef(r.code, "state/round"), (cur) => {
+    const c = cleanRound(cur);
+    if (!c || c.id !== round.id || c.solved || c.ended || c.drawer === myUid || c.hintReq.includes(myUid)) return;
+    return { ...cur, hintReq: { ...(cur.hintReq || {}), [myUid]: true } };
+  }, { applyLocally: false });
 }
 
 // ── 정답 다루기 ──
@@ -417,6 +503,7 @@ export async function sendMessage(rawText) {
   const text = String(rawText || "").trim();
   if (text.length < 1) throw badInput("보낼 말을 적어 주세요.");
   if (text.length > TEXT_MAX) throw badInput(`말은 ${TEXT_MAX}글자까지 보낼 수 있어요.`);
+  setTyping(false);
 
   // 지금 문제의 정답인지 먼저 본다
   const round = cleanRound(r.state.round);
@@ -461,14 +548,19 @@ async function leaveRoom() {
   r.unsubs.forEach((off) => off());
   try {
     await onDisconnect(r.connRef).cancel();
+    await onDisconnect(r.typingRef).cancel();
     await remove(r.connRef);
+    if (r.typingOn) await remove(r.typingRef);
   } catch { /* 이미 끊겼으면 서버가 지운다 */ }
 }
 
 // ── 탭을 닫거나, 뒤로 가거나, 다른 주소로 가면 곧바로 "나감" ──
 // 연결을 끊으면 서버가 이 탭의 연결 번호를 바로 지운다. (같은 사람의 다른 탭 연결은 그대로)
 addEventListener("pagehide", () => {
-  if (room) remove(room.connRef).catch(() => {});
+  if (room) {
+    remove(room.connRef).catch(() => {});
+    if (room.typingOn) { room.typingOn = false; remove(room.typingRef).catch(() => {}); }
+  }
   goOffline(db);
 });
 // 뒤로 가기로 페이지가 그대로 돌아오면 다시 잇는다 → 연결이 되면 "들어와 있음" 으로 다시 올라간다

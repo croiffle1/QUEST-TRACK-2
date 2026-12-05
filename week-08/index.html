@@ -6,20 +6,21 @@
 <title>그림 맞히기 채팅방</title>
 <style>
   :root {
-    --brand: #0f766e;
-    --brand-dark: #115e59;
-    --bg: #f2f7f6;
-    --card: #ffffff;
-    --text: #1f2933;
-    --muted: #52606d;
-    --line: #d5e0de;
-    --on: #15803d;
-    --off: #6b7280;
-    --mine: #d9f2ee;
-    --err-bg: #fdecec;
-    --err: #9b1c1c;
-    --win-bg: #fff4d6;
-    --win: #7a4b00;
+    --bg: #fbf4e6;          /* 크림색 바탕 */
+    --card: #fffdf7;
+    --text: #1b2a4e;        /* 남색 글자 */
+    --muted: #4a5878;
+    --line: #eadfca;
+    --coral: #ff7a5c;       /* 산호색 강조 */
+    --coral-deep: #d9583c;  /* 입체 단추 아랫면 */
+    --coral-text: #b8402a;  /* 크림 바탕 위 산호색 글자 (읽기 쉬운 진한 쪽) */
+    --coral-soft: #ffe4da;
+    --soft: #fbeedb;        /* 보조 단추 */
+    --soft-deep: #e2cda8;
+    --on: #2f7d4a;
+    --off: #737b8c;
+    --err-bg: #fde8e4;
+    --err: #9b2c1c;
   }
   * { box-sizing: border-box; }
   body {
@@ -32,33 +33,48 @@
   }
   main { max-width: 1240px; margin: 0 auto; padding: 16px; }
   header { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 12px; margin-bottom: 12px; }
-  h1 { font-size: 1.5rem; margin: 0; }
+  h1 { font-size: 1.6rem; margin: 0; }
+  h1 span { color: var(--coral-text); }
   h2 { font-size: 1.1rem; margin: 0 0 10px; }
   #status { color: var(--muted); font-size: 0.9rem; }
-  .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px; margin-bottom: 14px; min-width: 0; }
-  #error { display: none; background: var(--err-bg); color: var(--err); border: 1px solid #f5b5b5; border-radius: 10px; padding: 10px 14px; margin-bottom: 14px; }
+  .card { background: var(--card); border: 2px solid var(--line); border-radius: 16px; padding: 16px; margin-bottom: 14px; min-width: 0; }
+  #error { display: none; background: var(--err-bg); color: var(--err); border: 2px solid #f4b9ac; border-radius: 12px; padding: 10px 14px; margin-bottom: 14px; }
   #error.show { display: block; }
   .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; }
   label { display: flex; flex-direction: column; gap: 4px; font-size: 0.9rem; color: var(--muted); flex: 1 1 140px; }
   input {
     font: inherit; color: var(--text);
-    min-height: 44px; padding: 8px 12px;
-    border: 1px solid #b8c7c4; border-radius: 8px; background: #fff; width: 100%;
+    min-height: 46px; padding: 8px 12px;
+    border: 2px solid var(--line); border-radius: 12px; background: #fff; width: 100%;
   }
-  input:focus { outline: 3px solid #99d5cc; border-color: var(--brand); }
+  input:focus { outline: 3px solid #ffc3b3; border-color: var(--coral); }
+  input::placeholder { color: #8a93a8; }
   #code { text-transform: uppercase; letter-spacing: 0.2em; font-weight: 700; }
+
+  /* 눌리는 입체 단추 */
   button {
-    font: inherit; font-weight: 600;
-    min-height: 44px; padding: 8px 18px;
-    border: 0; border-radius: 8px; cursor: pointer;
-    background: var(--brand); color: #fff;
+    font: inherit; font-weight: 700;
+    min-height: 46px; padding: 8px 18px;
+    border: 0; border-radius: 12px; cursor: pointer;
+    background: var(--coral); color: var(--text);
+    box-shadow: 0 5px 0 var(--coral-deep);
+    transform: translateY(0);
+    transition: transform 0.06s, box-shadow 0.06s, filter 0.1s;
+    margin-bottom: 5px; /* 아랫면 자리 */
   }
-  button:hover { background: var(--brand-dark); }
-  button.ghost { background: #e3efed; color: var(--brand-dark); }
-  button.ghost:hover { background: #d0e6e2; }
-  button:disabled { background: #c3ccca; color: #4b5563; cursor: not-allowed; }
+  button:hover { filter: brightness(1.04); }
+  button:active { transform: translateY(5px); box-shadow: 0 0 0 var(--coral-deep); }
+  button:focus-visible { outline: 3px solid var(--text); outline-offset: 2px; }
+  button.soft { background: var(--soft); box-shadow: 0 5px 0 var(--soft-deep); }
+  button.soft:active { box-shadow: 0 0 0 var(--soft-deep); }
+  button:disabled, button:disabled:active {
+    background: #e7e2d8; color: #5d6578; box-shadow: 0 3px 0 #cfc8ba; transform: translateY(2px); cursor: not-allowed; filter: none;
+  }
+  .icon-btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+  .icon-btn svg { width: 24px; height: 24px; flex: none; }
+
   #newCode { font-size: 0.95rem; color: var(--muted); margin: 10px 0 0; }
-  #newCode b { font-size: 1.6rem; letter-spacing: 0.2em; color: var(--text); }
+  #newCode b { font-size: 1.6rem; letter-spacing: 0.2em; color: var(--coral-text); }
 
   /* 방 안: 사람 · 그림판 · 대화 */
   #roomArea { display: none; gap: 14px; grid-template-columns: 210px minmax(0, 1fr) 330px; grid-template-areas: "people game chat"; align-items: start; }
@@ -68,53 +84,92 @@
   #gameCard { grid-area: game; }
   #chatCard { grid-area: chat; }
   #roomTitle { color: var(--muted); font-size: 0.95rem; margin: 0 0 10px; overflow-wrap: anywhere; }
-  #roomTitle b { color: var(--text); letter-spacing: 0.15em; }
+  #roomTitle b { color: var(--coral-text); letter-spacing: 0.15em; }
   #people { list-style: none; margin: 0; padding: 0; }
-  #people li { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 2px 8px; padding: 7px 0; border-bottom: 1px solid #edf2f1; }
+  #people li { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 2px 8px; padding: 7px 0; border-bottom: 1px solid var(--line); }
   #people li:last-child { border-bottom: 0; }
   .dot { width: 11px; height: 11px; border-radius: 50%; background: var(--off); }
   .on .dot { background: var(--on); }
   .pname { min-width: 0; overflow-wrap: anywhere; }
-  .pscore { font-weight: 700; white-space: nowrap; }
+  .pscore { font-weight: 800; white-space: nowrap; color: var(--coral-text); }
   .pstate { grid-column: 2 / 4; font-size: 0.85rem; color: var(--off); }
   .on .pstate { color: var(--on); font-weight: 600; }
   .me-tag, .draw-tag { font-size: 0.8rem; border-radius: 6px; padding: 0 6px; margin-left: 4px; white-space: nowrap; }
-  .me-tag { background: #e3efed; color: var(--brand-dark); }
-  .draw-tag { background: #ede9fe; color: #5b21b6; }
+  .me-tag { background: #e6eaf3; color: var(--text); }
+  .draw-tag { background: var(--coral-soft); color: var(--coral-text); font-weight: 700; }
 
-  #gameStatus { margin: 0 0 8px; color: var(--muted); }
+  /* 그림판 위쪽: 제목 + 오른쪽 위 힌트 요청 창 */
+  .game-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; flex-wrap: wrap; }
+  #hintBox { display: none; min-width: 170px; padding: 8px 12px; border: 2px dashed var(--coral); border-radius: 12px; background: #fff8f4; font-size: 0.9rem; text-align: right; }
+  #hintBox.show { display: block; }
+  #hintBox .hb-title { font-weight: 700; color: var(--coral-text); }
+  #hintCount { font-size: 1.15rem; font-weight: 800; }
+  #hintNote { color: var(--muted); font-size: 0.85rem; }
+
+  #gameStatus { margin: 0 0 6px; color: var(--muted); }
   #gameStatus b { color: var(--text); }
-  #banner { display: none; margin: 0 0 10px; padding: 12px 14px; border-radius: 10px; background: var(--win-bg); color: var(--win); border: 1px solid #f3d38a; font-size: 1.15rem; font-weight: 700; text-align: center; overflow-wrap: anywhere; }
+  #hintLine { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; min-height: 0; margin: 0 0 8px; }
+  .chip { display: inline-block; padding: 2px 10px; border-radius: 999px; background: #e6eaf3; font-weight: 700; }
+  .chip.cho { position: relative; background: var(--coral-soft); color: var(--coral-text); letter-spacing: 0.15em; font-size: 1.1rem; }
+  /* "초성 공개!" 말풍선 (3초) */
+  .bubble {
+    position: absolute; left: 50%; top: calc(100% + 10px); transform: translateX(-50%);
+    background: var(--text); color: #fff; letter-spacing: 0; font-size: 0.95rem; white-space: nowrap;
+    padding: 6px 12px; border-radius: 12px; z-index: 5; pointer-events: none;
+    animation: bubble-in 0.25s ease-out;
+  }
+  .bubble::before { content: ""; position: absolute; left: 50%; top: -7px; transform: translateX(-50%); border: 7px solid transparent; border-top: 0; border-bottom-color: var(--text); }
+  @keyframes bubble-in { from { opacity: 0; transform: translate(-50%, 6px); } to { opacity: 1; transform: translate(-50%, 0); } }
+
+  #banner { display: none; margin: 0 0 10px; padding: 12px 14px; border-radius: 12px; background: var(--coral); color: var(--text); font-size: 1.15rem; font-weight: 800; text-align: center; overflow-wrap: anywhere; box-shadow: 0 4px 0 var(--coral-deep); }
   #banner.show { display: block; }
   #banner.flash { animation: pop 0.6s ease-out; }
   @keyframes pop { 0% { transform: scale(0.92); } 60% { transform: scale(1.04); } 100% { transform: scale(1); } }
-  @media (prefers-reduced-motion: reduce) { #banner.flash { animation: none; } }
-  #board { display: block; width: 100%; aspect-ratio: 4 / 3; background: #fff; border: 2px solid var(--line); border-radius: 10px; touch-action: none; }
-  #board.can-draw { border-color: var(--brand); cursor: crosshair; }
-  #tools { display: none; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 10px; }
-  #tools.show { display: flex; }
-  .swatch { width: 40px; min-height: 40px; height: 40px; padding: 0; border-radius: 50%; border: 3px solid #fff; box-shadow: 0 0 0 1px #9aa5b1; }
-  .swatch:hover { filter: brightness(0.95); }
-  .swatch[aria-pressed="true"] { box-shadow: 0 0 0 3px var(--text); }
-  .swatch.eraser { background: #fff; color: var(--text); font-size: 0.75rem; font-weight: 700; }
-  .size { background: #e3efed; color: var(--brand-dark); padding: 8px 12px; }
-  .size:hover { background: #d0e6e2; }
-  .size[aria-pressed="true"] { background: var(--brand); color: #fff; }
+  @media (prefers-reduced-motion: reduce) { #banner.flash, .bubble, .typing-dots i { animation: none; } }
+  #board { display: block; width: 100%; aspect-ratio: 4 / 3; background: #fff; border: 3px solid var(--line); border-radius: 14px; touch-action: none; }
+  #board.can-draw { border-color: var(--coral); cursor: crosshair; }
+
+  .tools { display: none; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 12px; }
+  .tools.show { display: flex; }
+  #colors { display: flex; flex-wrap: wrap; gap: 8px; }
+  .swatch { width: 42px; min-height: 42px; height: 42px; padding: 0; border-radius: 50%; border: 3px solid #fff; box-shadow: 0 4px 0 rgba(27, 42, 78, 0.35); }
+  .swatch:active { box-shadow: 0 0 0 rgba(27, 42, 78, 0.35); transform: translateY(4px); }
+  .swatch[aria-pressed="true"] { border-color: var(--text); }
+  .swatch.eraser { background: #fff; color: var(--text); display: inline-flex; align-items: center; justify-content: center; border-color: var(--line); }
+  .swatch.eraser[aria-pressed="true"] { border-color: var(--text); }
+  .swatch.eraser svg { width: 24px; height: 24px; }
+  .size { background: var(--soft); box-shadow: 0 5px 0 var(--soft-deep); padding: 8px 12px; }
+  .size:active { box-shadow: 0 0 0 var(--soft-deep); }
+  .size[aria-pressed="true"] { background: var(--text); color: #fff; box-shadow: 0 5px 0 #0c1630; }
   .tools-gap { flex: 1; }
-  #startForm { display: none; margin-top: 12px; padding-top: 12px; border-top: 1px solid #edf2f1; }
+  #startForm { display: none; margin-top: 12px; padding-top: 12px; border-top: 2px dashed var(--line); }
   #startForm.show { display: flex; }
   #startNote { flex-basis: 100%; margin: 0; font-size: 0.9rem; color: var(--muted); }
 
-  #messages { list-style: none; margin: 0 0 12px; padding: 4px; height: 52vh; min-height: 260px; overflow-y: auto; border: 1px solid #edf2f1; border-radius: 10px; background: #fafcfc; }
-  #messages li { max-width: 88%; margin: 8px; padding: 8px 12px; border-radius: 12px; background: #fff; border: 1px solid var(--line); }
-  #messages li.mine { margin-left: auto; background: var(--mine); border-color: #b5e0d9; }
+  #messages { list-style: none; margin: 0 0 6px; padding: 4px; height: 50vh; min-height: 260px; overflow-y: auto; border: 2px solid var(--line); border-radius: 14px; background: #fffaf0; }
+  #messages li { max-width: 88%; margin: 8px; padding: 8px 12px; border-radius: 14px; background: #fff; border: 2px solid var(--line); }
+  #messages li.mine { margin-left: auto; background: var(--coral-soft); border-color: #ffc6b5; }
   .meta { display: flex; gap: 8px; align-items: baseline; font-size: 0.85rem; color: var(--muted); }
-  .meta .who { font-weight: 700; color: var(--text); }
+  .meta .who { font-weight: 800; color: var(--text); }
   .text { white-space: pre-wrap; overflow-wrap: anywhere; }
   #messages li.empty { max-width: none; border: 0; background: none; color: var(--muted); text-align: center; padding: 30px 10px; }
-  #sendForm { display: flex; gap: 8px; }
+  /* 입력 중 ●●● */
+  #typing { min-height: 32px; display: flex; align-items: center; gap: 8px; font-size: 0.9rem; color: var(--muted); padding: 0 4px; }
+  #typing[hidden] { display: flex; visibility: hidden; }
+  .typing-dots { display: inline-flex; gap: 4px; padding: 7px 10px; background: #fff; border: 2px solid var(--line); border-radius: 14px; }
+  .typing-dots i { width: 7px; height: 7px; border-radius: 50%; background: var(--coral); animation: blink 1.2s infinite ease-in-out; }
+  .typing-dots i:nth-child(2) { animation-delay: 0.2s; }
+  .typing-dots i:nth-child(3) { animation-delay: 0.4s; }
+  @keyframes blink { 0%, 80%, 100% { opacity: 0.25; transform: translateY(0); } 40% { opacity: 1; transform: translateY(-3px); } }
+  #sendForm { display: flex; gap: 8px; align-items: flex-start; }
   #sendForm input { flex: 1; min-width: 0; }
-  #count { font-size: 0.85rem; color: var(--muted); text-align: right; margin-top: 4px; }
+  #count { font-size: 0.85rem; color: var(--muted); text-align: right; }
+
+  /* 전체 지우기 확인 창 */
+  dialog { border: 2px solid var(--line); border-radius: 16px; padding: 20px; background: var(--card); color: var(--text); max-width: min(360px, calc(100vw - 32px)); }
+  dialog::backdrop { background: rgba(27, 42, 78, 0.45); }
+  dialog p { margin: 0 0 16px; }
+  dialog .row { justify-content: flex-end; }
 
   @media (max-width: 1080px) {
     #roomArea { grid-template-columns: 220px minmax(0, 1fr); grid-template-areas: "game game" "people chat"; }
@@ -124,13 +179,14 @@
     #roomArea { grid-template-columns: minmax(0, 1fr); grid-template-areas: "game" "chat" "people"; }
     #messages { height: 45vh; }
     .tools-gap { display: none; }
+    #hintBox { text-align: left; width: 100%; }
   }
 </style>
 </head>
 <body>
 <main>
   <header>
-    <h1>그림 맞히기 채팅방</h1>
+    <h1>그림 맞히기 <span>채팅방</span></h1>
     <span id="status" role="status">연결하는 중…</span>
   </header>
 
@@ -139,7 +195,7 @@
   <section class="card" aria-labelledby="startTitle">
     <h2 id="startTitle">방 만들기 · 들어가기</h2>
     <div class="row">
-      <button id="createBtn" class="ghost" type="button" disabled>방 만들기</button>
+      <button id="createBtn" class="soft" type="button" disabled>방 만들기</button>
     </div>
     <p id="newCode" hidden></p>
     <form id="joinForm" class="row" style="margin-top:14px" novalidate>
@@ -161,19 +217,43 @@
     </section>
 
     <section id="gameCard" class="card" aria-labelledby="gameTitle">
-      <h2 id="gameTitle">그림판</h2>
-      <p id="gameStatus"></p>
+      <div class="game-head">
+        <div>
+          <h2 id="gameTitle">그림판</h2>
+          <p id="gameStatus"></p>
+          <div id="hintLine"></div>
+        </div>
+        <!-- 오른쪽 위: 힌트 요청 창 -->
+        <div id="hintBox" aria-live="polite">
+          <div class="hb-title">힌트 요청</div>
+          <div id="hintCount">0 / 0명</div>
+          <div id="hintNote"></div>
+        </div>
+      </div>
       <div id="banner" role="status" aria-live="assertive"></div>
       <canvas id="board" width="800" height="600" aria-label="그림판"></canvas>
-      <div id="tools" role="group" aria-label="그리기 도구">
+
+      <!-- 낸 사람 도구 -->
+      <div id="tools" class="tools" role="group" aria-label="그리기 도구">
         <span id="colors"></span>
         <button class="size" type="button" data-size="4" aria-pressed="false">얇게</button>
         <button class="size" type="button" data-size="10" aria-pressed="true">보통</button>
         <button class="size" type="button" data-size="24" aria-pressed="false">굵게</button>
         <span class="tools-gap"></span>
-        <button id="clearBtn" class="ghost" type="button">전체 지우기</button>
-        <button id="endBtn" class="ghost" type="button">정답 공개하고 끝내기</button>
+        <button id="clearBtn" class="soft icon-btn" type="button" aria-label="전체 지우기" title="전체 지우기">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M5 6l1 14a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2l1-14"/><path d="M10 11v6M14 11v6"/>
+          </svg>
+        </button>
+        <button id="choBtn" class="soft" type="button">초성 공개</button>
+        <button id="endBtn" type="button">정답 공개</button>
       </div>
+      <!-- 맞히는 사람 도구 (같은 자리) -->
+      <div id="guessTools" class="tools" role="group" aria-label="힌트">
+        <span class="tools-gap"></span>
+        <button id="hintBtn" class="soft" type="button">힌트</button>
+      </div>
+
       <form id="startForm" class="row" novalidate>
         <label>낼 문제의 정답 (나만 보여요)
           <input id="answer" maxlength="20" autocomplete="off" placeholder="예: 고양이">
@@ -186,6 +266,10 @@
     <section id="chatCard" class="card" aria-labelledby="chatTitle">
       <h2 id="chatTitle">대화 · 답 쓰기</h2>
       <ul id="messages" aria-live="polite"></ul>
+      <div id="typing" hidden>
+        <span class="typing-dots" aria-hidden="true"><i></i><i></i><i></i></span>
+        <span id="typingText"></span>
+      </div>
       <form id="sendForm" novalidate>
         <input id="text" maxlength="200" autocomplete="off" placeholder="답이나 할 말을 적고 Enter" aria-label="보낼 말">
         <button id="sendBtn" type="submit">보내기</button>
@@ -193,12 +277,22 @@
       <div id="count">0 / 200</div>
     </section>
   </div>
+
+  <dialog id="clearDlg" aria-labelledby="clearDlgText">
+    <form method="dialog">
+      <p id="clearDlgText"><b>그림을 전부 지울까요?</b><br>지우면 되돌릴 수 없어요.</p>
+      <div class="row">
+        <button class="soft" value="cancel">취소</button>
+        <button value="ok">전부 지우기</button>
+      </div>
+    </form>
+  </dialog>
 </main>
 
 <script type="module">
 import {
   start, createRoom, joinRoom, sendMessage, startRound, endRound, clearDrawing, beginStroke,
-  explainError, CODE_RE, TEXT_MAX,
+  revealChosung, requestHint, setTyping, explainError, CODE_RE, TEXT_MAX,
 } from "./chat.js";
 
 const $ = (id) => document.getElementById(id);
@@ -286,6 +380,15 @@ function renderMessages() {
   if (nearBottom || list[list.length - 1].mine) ul.scrollTop = ul.scrollHeight;
 }
 
+// ── 입력 중 ●●● ──
+function renderTyping(names) {
+  const box = $("typing");
+  if (!names.length) { box.hidden = true; $("typingText").textContent = ""; return; }
+  const who = names.length <= 2 ? names.join(", ") : `${names.slice(0, 2).join(", ")} 외 ${names.length - 2}명`;
+  $("typingText").textContent = `${who} 님이 입력 중`;
+  box.hidden = false;
+}
+
 // ── 그림판 ──
 const board = $("board");
 const ctx = board.getContext("2d");
@@ -334,14 +437,19 @@ for (const [c, label] of COLORS) {
   b.style.background = c;
   b.dataset.color = c;
   b.setAttribute("aria-label", label);
+  b.title = label;
   b.setAttribute("aria-pressed", c === penColor ? "true" : "false");
-  $("colors").append(b, " ");
+  $("colors").append(b);
 }
 {
-  const b = el("button", "swatch eraser", "지우개");
+  const b = el("button", "swatch eraser");
   b.type = "button";
   b.dataset.color = "#ffffff";
+  b.setAttribute("aria-label", "지우개");
+  b.title = "지우개";
   b.setAttribute("aria-pressed", "false");
+  b.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <path d="M7 21h13"/><path d="M3.6 14.4l9.8-9.8a2 2 0 0 1 2.8 0l3.2 3.2a2 2 0 0 1 0 2.8L11 19H7.4l-3.8-3.8a.6.6 0 0 1 0-.8z" fill="#ffd2c5"/><path d="M9 9l6 6"/></svg>`;
   $("colors").append(b);
 }
 $("colors").addEventListener("click", (e) => {
@@ -387,7 +495,11 @@ board.addEventListener("pointercancel", endStroke);
 board.addEventListener("lostpointercapture", endStroke);
 
 // 게임 상태 → 화면
-let lastActiveId = null; // 진행 중인 것을 본 마지막 문제 번호
+let lastActiveId = null;   // 진행 중인 것을 본 마지막 문제 번호 (맞히는 순간 반짝)
+let noChosungId = null;    // 초성이 아직 없을 때 본 문제 번호 (공개되는 순간 말풍선)
+let bubbleTimer = null;
+let bubbleUntil = 0;
+
 function renderGame() {
   const g = game;
   const status = $("gameStatus");
@@ -403,13 +515,44 @@ function renderGame() {
   } else if (g.active && g.iAmDrawer) {
     status.append("내가 그리는 중 · 정답: ");
     status.append(el("b", "", g.myAnswer || "(이 기기에는 정답이 없어요)"));
-    status.append(" · 다른 사람이 대화창에 맞히길 기다려요.");
   } else if (g.active) {
     status.append(el("b", "", r.drawerName));
-    status.append(` 님이 그리는 중 · ${r.len}글자 · 대화창에 답을 적어 보세요.`);
+    status.append(" 님이 그리는 중 · 대화창에 답을 적어 보세요.");
     if (!g.drawerOnline) status.append(" (그리던 사람이 나갔어요)");
   } else {
     status.textContent = "문제가 끝났어요. 누구나 새 문제를 낼 수 있어요.";
+  }
+
+  // 글자 수 힌트 옆에 초성 힌트, 공개되는 순간 아래에 "초성 공개!" 말풍선 3초
+  const line = $("hintLine");
+  line.textContent = "";
+  if (r && g.active) {
+    line.append(el("span", "chip", `${r.len}글자`));
+    if (r.chosung) {
+      const cho = el("span", "chip cho", r.chosung);
+      cho.setAttribute("aria-label", `초성 힌트 ${r.chosung}`);
+      line.append(cho);
+      if (noChosungId === r.id) {
+        noChosungId = null;
+        bubbleUntil = Date.now() + 3000;
+        clearTimeout(bubbleTimer);
+        bubbleTimer = setTimeout(() => { bubbleUntil = 0; renderGame(); }, 3000);
+      }
+      if (Date.now() < bubbleUntil) cho.append(el("span", "bubble", "초성 공개!"));
+    } else {
+      noChosungId = r.id;
+    }
+  }
+
+  // 오른쪽 위 힌트 요청 창
+  const hb = $("hintBox");
+  hb.classList.toggle("show", !!(r && g.active));
+  if (r && g.active) {
+    const h = g.hint;
+    $("hintCount").textContent = `${h.count} / ${h.total}명`;
+    $("hintNote").textContent = r.chosung
+      ? "초성이 공개됐어요"
+      : h.total === 0 ? "맞힐 사람이 아직 없어요" : `${h.need}명이 요청하면 초성 공개`;
   }
 
   // "(별명) 님이 맞혔습니다" — 모두의 화면에
@@ -427,7 +570,19 @@ function renderGame() {
     banner.classList.remove("show", "flash");
   }
 
+  // 도구: 낸 사람은 [초성 공개], 맞히는 사람은 같은 자리에 [힌트]
   $("tools").classList.toggle("show", !!(g && g.canDraw));
+  const choBtn = $("choBtn");
+  choBtn.disabled = !!(r && r.chosung);
+  choBtn.textContent = r && r.chosung ? "초성 공개됨" : "초성 공개";
+  const guessing = !!(g && g.active && !g.iAmDrawer);
+  $("guessTools").classList.toggle("show", guessing);
+  const hintBtn = $("hintBtn");
+  if (guessing) {
+    hintBtn.disabled = !!(r.chosung || g.hint.requested);
+    hintBtn.textContent = r.chosung ? "힌트 공개됨" : g.hint.requested ? "힌트 요청함" : "힌트";
+  }
+
   const canStart = !!(g && g.canStart);
   $("startForm").classList.toggle("show", canStart);
   $("startNote").textContent = g && g.active && !g.drawerOnline
@@ -436,28 +591,28 @@ function renderGame() {
   queueDraw();
 }
 
-$("startForm").addEventListener("submit", async (e) => {
+async function run(btn, job) {
+  clearError();
+  if (btn) btn.disabled = true;
+  try { await job(); } catch (err) { showError(err); } finally { if (btn) btn.disabled = false; renderGame(); }
+}
+
+$("startForm").addEventListener("submit", (e) => {
   e.preventDefault();
-  clearError();
-  const btn = $("startBtn");
-  btn.disabled = true;
-  try {
-    await startRound($("answer").value);
-    $("answer").value = "";
-  } catch (err) {
-    showError(err);
-  } finally {
-    btn.disabled = false;
-  }
+  run($("startBtn"), async () => { await startRound($("answer").value); $("answer").value = ""; });
 });
-$("clearBtn").addEventListener("click", async () => {
-  clearError();
-  try { await clearDrawing(); } catch (err) { showError(err); }
+// 전체 지우기: 먼저 물어본다
+$("clearBtn").addEventListener("click", () => {
+  const dlg = $("clearDlg");
+  dlg.returnValue = "";
+  dlg.showModal();
 });
-$("endBtn").addEventListener("click", async () => {
-  clearError();
-  try { await endRound(); } catch (err) { showError(err); }
+$("clearDlg").addEventListener("close", () => {
+  if ($("clearDlg").returnValue === "ok") run(null, clearDrawing);
 });
+$("choBtn").addEventListener("click", () => run($("choBtn"), revealChosung));
+$("endBtn").addEventListener("click", () => run($("endBtn"), endRound));
+$("hintBtn").addEventListener("click", () => run($("hintBtn"), requestHint));
 
 // ── 들어가기 ──
 async function enter(code, name) {
@@ -470,10 +625,11 @@ async function enter(code, name) {
       onPeople: (list) => { people = list; renderPeople(); },
       onMessage: (m) => { fresh.set(m.id, m); if (messages === fresh) renderMessages(); },
       onGame: (g) => { game = g; mine = true; renderGame(); renderPeople(); },
+      onTyping: renderTyping,
       onError: showError,
     });
     messages = fresh;
-    if (!mine) { game = null; lastActiveId = null; renderGame(); }
+    if (!mine) { game = null; lastActiveId = null; noChosungId = null; renderGame(); }
     store.set(NAME_KEY, joined.name);
     $("code").value = joined.code;
     $("name").value = joined.name;
@@ -519,16 +675,26 @@ $("joinForm").addEventListener("submit", (e) => {
   enter($("code").value, $("name").value);
 });
 
-// ── 보내기 (답 쓰기) ──
+// ── 보내기 (답 쓰기) + 쓰는 중 알리기 ──
+let typingTimer = null;
+function stopTyping() { clearTimeout(typingTimer); setTyping(false); }
 $("text").addEventListener("input", () => {
-  $("count").textContent = `${$("text").value.length} / ${TEXT_MAX}`;
+  const v = $("text").value;
+  $("count").textContent = `${v.length} / ${TEXT_MAX}`;
+  if (!joined) return;
+  if (!v.trim()) { stopTyping(); return; }
+  setTyping(true);
+  clearTimeout(typingTimer);
+  typingTimer = setTimeout(() => setTyping(false), 3000); // 3초 동안 안 쓰면 멈춘 것으로
 });
+$("text").addEventListener("blur", stopTyping);
 $("sendForm").addEventListener("submit", async (e) => {
   e.preventDefault();
   const input = $("text");
   const text = input.value;
   if (!text.trim()) return;
   clearError();
+  clearTimeout(typingTimer);
   input.value = "";
   $("count").textContent = `0 / ${TEXT_MAX}`;
   try {
