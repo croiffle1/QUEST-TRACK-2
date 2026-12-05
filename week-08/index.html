@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>실시간 채팅방</title>
+<title>그림 맞히기 채팅방</title>
 <style>
   :root {
     --brand: #0f766e;
@@ -18,6 +18,8 @@
     --mine: #d9f2ee;
     --err-bg: #fdecec;
     --err: #9b1c1c;
+    --win-bg: #fff4d6;
+    --win: #7a4b00;
   }
   * { box-sizing: border-box; }
   body {
@@ -28,12 +30,12 @@
     color: var(--text);
     background: var(--bg);
   }
-  main { max-width: 1000px; margin: 0 auto; padding: 16px; }
+  main { max-width: 1240px; margin: 0 auto; padding: 16px; }
   header { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 12px; margin-bottom: 12px; }
   h1 { font-size: 1.5rem; margin: 0; }
   h2 { font-size: 1.1rem; margin: 0 0 10px; }
   #status { color: var(--muted); font-size: 0.9rem; }
-  .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px; margin-bottom: 14px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px; margin-bottom: 14px; min-width: 0; }
   #error { display: none; background: var(--err-bg); color: var(--err); border: 1px solid #f5b5b5; border-radius: 10px; padding: 10px 14px; margin-bottom: 14px; }
   #error.show { display: block; }
   .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; }
@@ -58,43 +60,77 @@
   #newCode { font-size: 0.95rem; color: var(--muted); margin: 10px 0 0; }
   #newCode b { font-size: 1.6rem; letter-spacing: 0.2em; color: var(--text); }
 
-  #roomArea { display: none; gap: 14px; grid-template-columns: 240px 1fr; align-items: start; }
+  /* 방 안: 사람 · 그림판 · 대화 */
+  #roomArea { display: none; gap: 14px; grid-template-columns: 210px minmax(0, 1fr) 330px; grid-template-areas: "people game chat"; align-items: start; }
   #roomArea.show { display: grid; }
-  #roomTitle { color: var(--muted); font-size: 0.95rem; margin: 0 0 10px; }
+  #roomArea > .card { margin-bottom: 0; }
+  #peopleCard { grid-area: people; }
+  #gameCard { grid-area: game; }
+  #chatCard { grid-area: chat; }
+  #roomTitle { color: var(--muted); font-size: 0.95rem; margin: 0 0 10px; overflow-wrap: anywhere; }
   #roomTitle b { color: var(--text); letter-spacing: 0.15em; }
   #people { list-style: none; margin: 0; padding: 0; }
-  #people li { display: flex; align-items: center; gap: 8px; padding: 7px 0; border-bottom: 1px solid #edf2f1; }
+  #people li { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 2px 8px; padding: 7px 0; border-bottom: 1px solid #edf2f1; }
   #people li:last-child { border-bottom: 0; }
-  .dot { width: 11px; height: 11px; border-radius: 50%; background: var(--off); flex: none; }
+  .dot { width: 11px; height: 11px; border-radius: 50%; background: var(--off); }
   .on .dot { background: var(--on); }
-  .pname { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-  .pstate { font-size: 0.85rem; color: var(--off); white-space: nowrap; }
+  .pname { min-width: 0; overflow-wrap: anywhere; }
+  .pscore { font-weight: 700; white-space: nowrap; }
+  .pstate { grid-column: 2 / 4; font-size: 0.85rem; color: var(--off); }
   .on .pstate { color: var(--on); font-weight: 600; }
-  .me-tag { font-size: 0.8rem; background: #e3efed; color: var(--brand-dark); border-radius: 6px; padding: 0 6px; margin-left: 4px; }
+  .me-tag, .draw-tag { font-size: 0.8rem; border-radius: 6px; padding: 0 6px; margin-left: 4px; white-space: nowrap; }
+  .me-tag { background: #e3efed; color: var(--brand-dark); }
+  .draw-tag { background: #ede9fe; color: #5b21b6; }
 
-  .chat { display: flex; flex-direction: column; }
-  #messages { list-style: none; margin: 0 0 12px; padding: 4px; height: 55vh; min-height: 260px; overflow-y: auto; border: 1px solid #edf2f1; border-radius: 10px; background: #fafcfc; }
-  #messages li { max-width: 85%; margin: 8px; padding: 8px 12px; border-radius: 12px; background: #fff; border: 1px solid var(--line); }
+  #gameStatus { margin: 0 0 8px; color: var(--muted); }
+  #gameStatus b { color: var(--text); }
+  #banner { display: none; margin: 0 0 10px; padding: 12px 14px; border-radius: 10px; background: var(--win-bg); color: var(--win); border: 1px solid #f3d38a; font-size: 1.15rem; font-weight: 700; text-align: center; overflow-wrap: anywhere; }
+  #banner.show { display: block; }
+  #banner.flash { animation: pop 0.6s ease-out; }
+  @keyframes pop { 0% { transform: scale(0.92); } 60% { transform: scale(1.04); } 100% { transform: scale(1); } }
+  @media (prefers-reduced-motion: reduce) { #banner.flash { animation: none; } }
+  #board { display: block; width: 100%; aspect-ratio: 4 / 3; background: #fff; border: 2px solid var(--line); border-radius: 10px; touch-action: none; }
+  #board.can-draw { border-color: var(--brand); cursor: crosshair; }
+  #tools { display: none; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 10px; }
+  #tools.show { display: flex; }
+  .swatch { width: 40px; min-height: 40px; height: 40px; padding: 0; border-radius: 50%; border: 3px solid #fff; box-shadow: 0 0 0 1px #9aa5b1; }
+  .swatch:hover { filter: brightness(0.95); }
+  .swatch[aria-pressed="true"] { box-shadow: 0 0 0 3px var(--text); }
+  .swatch.eraser { background: #fff; color: var(--text); font-size: 0.75rem; font-weight: 700; }
+  .size { background: #e3efed; color: var(--brand-dark); padding: 8px 12px; }
+  .size:hover { background: #d0e6e2; }
+  .size[aria-pressed="true"] { background: var(--brand); color: #fff; }
+  .tools-gap { flex: 1; }
+  #startForm { display: none; margin-top: 12px; padding-top: 12px; border-top: 1px solid #edf2f1; }
+  #startForm.show { display: flex; }
+  #startNote { flex-basis: 100%; margin: 0; font-size: 0.9rem; color: var(--muted); }
+
+  #messages { list-style: none; margin: 0 0 12px; padding: 4px; height: 52vh; min-height: 260px; overflow-y: auto; border: 1px solid #edf2f1; border-radius: 10px; background: #fafcfc; }
+  #messages li { max-width: 88%; margin: 8px; padding: 8px 12px; border-radius: 12px; background: #fff; border: 1px solid var(--line); }
   #messages li.mine { margin-left: auto; background: var(--mine); border-color: #b5e0d9; }
   .meta { display: flex; gap: 8px; align-items: baseline; font-size: 0.85rem; color: var(--muted); }
   .meta .who { font-weight: 700; color: var(--text); }
   .text { white-space: pre-wrap; overflow-wrap: anywhere; }
-  #empty { color: var(--muted); text-align: center; padding: 30px 10px; }
+  #messages li.empty { max-width: none; border: 0; background: none; color: var(--muted); text-align: center; padding: 30px 10px; }
   #sendForm { display: flex; gap: 8px; }
-  #sendForm input { flex: 1; }
+  #sendForm input { flex: 1; min-width: 0; }
   #count { font-size: 0.85rem; color: var(--muted); text-align: right; margin-top: 4px; }
 
+  @media (max-width: 1080px) {
+    #roomArea { grid-template-columns: 220px minmax(0, 1fr); grid-template-areas: "game game" "people chat"; }
+  }
   @media (max-width: 720px) {
     main { padding: 12px 16px; }
-    #roomArea.show { grid-template-columns: 1fr; }
-    #messages { height: 50vh; }
+    #roomArea { grid-template-columns: minmax(0, 1fr); grid-template-areas: "game" "chat" "people"; }
+    #messages { height: 45vh; }
+    .tools-gap { display: none; }
   }
 </style>
 </head>
 <body>
 <main>
   <header>
-    <h1>실시간 채팅방</h1>
+    <h1>그림 맞히기 채팅방</h1>
     <span id="status" role="status">연결하는 중…</span>
   </header>
 
@@ -118,17 +154,40 @@
   </section>
 
   <div id="roomArea">
-    <section class="card" aria-labelledby="peopleTitle">
-      <h2 id="peopleTitle">방에 있는 사람</h2>
+    <section id="peopleCard" class="card" aria-labelledby="peopleTitle">
+      <h2 id="peopleTitle">방에 있는 사람 · 점수</h2>
       <p id="roomTitle"></p>
       <ul id="people"></ul>
     </section>
 
-    <section class="card chat" aria-labelledby="chatTitle">
-      <h2 id="chatTitle">대화</h2>
-      <ul id="messages" aria-live="polite"><li id="empty">아직 대화가 없어요. 첫 말을 보내 보세요.</li></ul>
+    <section id="gameCard" class="card" aria-labelledby="gameTitle">
+      <h2 id="gameTitle">그림판</h2>
+      <p id="gameStatus"></p>
+      <div id="banner" role="status" aria-live="assertive"></div>
+      <canvas id="board" width="800" height="600" aria-label="그림판"></canvas>
+      <div id="tools" role="group" aria-label="그리기 도구">
+        <span id="colors"></span>
+        <button class="size" type="button" data-size="4" aria-pressed="false">얇게</button>
+        <button class="size" type="button" data-size="10" aria-pressed="true">보통</button>
+        <button class="size" type="button" data-size="24" aria-pressed="false">굵게</button>
+        <span class="tools-gap"></span>
+        <button id="clearBtn" class="ghost" type="button">전체 지우기</button>
+        <button id="endBtn" class="ghost" type="button">정답 공개하고 끝내기</button>
+      </div>
+      <form id="startForm" class="row" novalidate>
+        <label>낼 문제의 정답 (나만 보여요)
+          <input id="answer" maxlength="20" autocomplete="off" placeholder="예: 고양이">
+        </label>
+        <button id="startBtn" type="submit">새 문제 내기</button>
+        <p id="startNote"></p>
+      </form>
+    </section>
+
+    <section id="chatCard" class="card" aria-labelledby="chatTitle">
+      <h2 id="chatTitle">대화 · 답 쓰기</h2>
+      <ul id="messages" aria-live="polite"></ul>
       <form id="sendForm" novalidate>
-        <input id="text" maxlength="200" autocomplete="off" placeholder="할 말을 적고 Enter" aria-label="보낼 말">
+        <input id="text" maxlength="200" autocomplete="off" placeholder="답이나 할 말을 적고 Enter" aria-label="보낼 말">
         <button id="sendBtn" type="submit">보내기</button>
       </form>
       <div id="count">0 / 200</div>
@@ -137,7 +196,10 @@
 </main>
 
 <script type="module">
-import { start, createRoom, joinRoom, sendMessage, explainError, CODE_RE, TEXT_MAX } from "./chat.js";
+import {
+  start, createRoom, joinRoom, sendMessage, startRound, endRound, clearDrawing, beginStroke,
+  explainError, CODE_RE, TEXT_MAX,
+} from "./chat.js";
 
 const $ = (id) => document.getElementById(id);
 const NAME_KEY = "qt08-chat-name"; // 이 브라우저에 별명만 기억 (편하게 다시 들어오려고)
@@ -150,6 +212,8 @@ const store = {
 let ready = false;
 let joined = null;          // { code, name }
 let messages = new Map();   // id → 말 (서버가 받아 준 것만 들어온다)
+let game = null;            // 서버가 받아 준 게임 상태
+let people = [];
 
 function showError(e) {
   const box = $("error");
@@ -164,6 +228,13 @@ function setBusy(busy) {
   $("joinBtn").disabled = busy || !ready;
 }
 
+function el(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text != null) e.textContent = text;
+  return e;
+}
+
 // ── 시각 (서버 시각) ──
 function timeText(at) {
   if (at == null) return "";
@@ -173,69 +244,220 @@ function timeText(at) {
   return d.toDateString() === now.toDateString() ? hm : `${d.getMonth() + 1}/${d.getDate()} ${hm}`;
 }
 
-// ── ③ 사람들 ──
-function renderPeople(list) {
+// ── 사람 · 점수 ──
+function renderPeople() {
   const ul = $("people");
   ul.textContent = "";
-  for (const p of list) {
-    const li = document.createElement("li");
-    li.className = p.online ? "on" : "";
-    const dot = document.createElement("span");
-    dot.className = "dot";
+  const drawer = game && game.active && game.round ? game.round.drawer : null;
+  for (const p of people) {
+    const li = el("li", p.online ? "on" : "");
+    const dot = el("span", "dot");
     dot.setAttribute("aria-hidden", "true");
-    const name = document.createElement("span");
-    name.className = "pname";
-    name.textContent = p.name;
-    if (p.isMe) {
-      const tag = document.createElement("span");
-      tag.className = "me-tag";
-      tag.textContent = "나";
-      name.append(tag);
-    }
-    const state = document.createElement("span");
-    state.className = "pstate";
-    state.textContent = p.online ? "들어와 있음" : "나감";
-    li.append(dot, name, state);
+    const name = el("span", "pname", p.name);
+    if (p.isMe) name.append(el("span", "me-tag", "나"));
+    if (p.uid === drawer) name.append(el("span", "draw-tag", "그리는 중"));
+    li.append(dot, name, el("span", "pscore", `${p.score}점`), el("span", "pstate", p.online ? "들어와 있음" : "나감"));
     ul.append(li);
   }
 }
 
-// ── ④ 대화 ──
+// ── 대화 ──
 function renderMessages() {
   const ul = $("messages");
   const nearBottom = ul.scrollHeight - ul.scrollTop - ul.clientHeight < 80;
   ul.textContent = "";
   if (messages.size === 0) {
-    const li = document.createElement("li");
-    li.id = "empty";
-    li.textContent = "아직 대화가 없어요. 첫 말을 보내 보세요.";
-    ul.append(li);
+    ul.append(el("li", "empty", "아직 대화가 없어요. 그림을 보고 답을 적어 보세요."));
     return;
   }
   const list = [...messages.values()].sort((a, b) => (a.id < b.id ? -1 : 1));
   for (const m of list) {
-    const li = document.createElement("li");
-    if (m.mine) li.className = "mine";
-    const meta = document.createElement("div");
-    meta.className = "meta";
-    const who = document.createElement("span");
-    who.className = "who";
-    who.textContent = m.name;
-    const when = document.createElement("time");
+    const li = el("li", m.mine ? "mine" : "");
+    const meta = el("div", "meta");
+    const when = el("time", "", timeText(m.at));
     if (m.at != null) {
       when.dateTime = new Date(m.at).toISOString();
       when.title = new Date(m.at).toLocaleString("ko-KR");
     }
-    when.textContent = timeText(m.at);
-    meta.append(who, when);
-    const text = document.createElement("div");
-    text.className = "text";
-    text.textContent = m.text;
-    li.append(meta, text);
+    meta.append(el("span", "who", m.name), when);
+    li.append(meta, el("div", "text", m.text));
     ul.append(li);
   }
   if (nearBottom || list[list.length - 1].mine) ul.scrollTop = ul.scrollHeight;
 }
+
+// ── 그림판 ──
+const board = $("board");
+const ctx = board.getContext("2d");
+const SX = board.width / 1000;           // 그림 칸: 가로 0~1000, 세로 0~750
+let drawQueued = false;
+
+function drawBoard() {
+  drawQueued = false;
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(0, 0, board.width, board.height);
+  if (!game) return;
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+  for (const s of game.strokes) {
+    ctx.strokeStyle = s.c;
+    ctx.fillStyle = s.c;
+    ctx.lineWidth = s.w * SX;
+    if (s.pts.length === 1) {
+      ctx.beginPath();
+      ctx.arc(s.pts[0][0] * SX, s.pts[0][1] * SX, (s.w * SX) / 2, 0, Math.PI * 2);
+      ctx.fill();
+      continue;
+    }
+    ctx.beginPath();
+    ctx.moveTo(s.pts[0][0] * SX, s.pts[0][1] * SX);
+    for (let i = 1; i < s.pts.length; i++) ctx.lineTo(s.pts[i][0] * SX, s.pts[i][1] * SX);
+    ctx.stroke();
+  }
+}
+function queueDraw() {
+  if (drawQueued) return;
+  drawQueued = true;
+  requestAnimationFrame(drawBoard);
+}
+
+// 그리기 도구
+const COLORS = [
+  ["#222222", "검정"], ["#e03131", "빨강"], ["#f59f00", "주황"], ["#2f9e44", "초록"],
+  ["#1c7ed6", "파랑"], ["#8d5524", "갈색"],
+];
+let penColor = COLORS[0][0];
+let penSize = 10;
+for (const [c, label] of COLORS) {
+  const b = el("button", "swatch");
+  b.type = "button";
+  b.style.background = c;
+  b.dataset.color = c;
+  b.setAttribute("aria-label", label);
+  b.setAttribute("aria-pressed", c === penColor ? "true" : "false");
+  $("colors").append(b, " ");
+}
+{
+  const b = el("button", "swatch eraser", "지우개");
+  b.type = "button";
+  b.dataset.color = "#ffffff";
+  b.setAttribute("aria-pressed", "false");
+  $("colors").append(b);
+}
+$("colors").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-color]");
+  if (!b) return;
+  penColor = b.dataset.color;
+  for (const x of $("colors").querySelectorAll("[data-color]")) x.setAttribute("aria-pressed", x === b ? "true" : "false");
+});
+for (const b of document.querySelectorAll(".size")) {
+  b.addEventListener("click", () => {
+    penSize = Number(b.dataset.size);
+    for (const x of document.querySelectorAll(".size")) x.setAttribute("aria-pressed", x === b ? "true" : "false");
+  });
+}
+
+// 그리기 (문제를 낸 사람만)
+let stroke = null;
+function boardPoint(e) {
+  const rect = board.getBoundingClientRect();
+  const x = ((e.clientX - rect.left) / rect.width) * 1000;
+  const y = ((e.clientY - rect.top) / rect.height) * 750;
+  return [Math.min(Math.max(x, 0), 1000), Math.min(Math.max(y, 0), 750)];
+}
+function endStroke() {
+  if (stroke) { stroke.end(); stroke = null; }
+}
+board.addEventListener("pointerdown", (e) => {
+  if (!game || !game.canDraw) return;
+  e.preventDefault();
+  try {
+    stroke = beginStroke(penColor, penSize);
+  } catch (err) { showError(err); return; }
+  board.setPointerCapture(e.pointerId);
+  stroke.add(...boardPoint(e));
+});
+board.addEventListener("pointermove", (e) => {
+  if (!stroke) return;
+  const events = e.getCoalescedEvents ? e.getCoalescedEvents() : [e];
+  for (const ev of events.length ? events : [e]) stroke.add(...boardPoint(ev));
+});
+board.addEventListener("pointerup", endStroke);
+board.addEventListener("pointercancel", endStroke);
+board.addEventListener("lostpointercapture", endStroke);
+
+// 게임 상태 → 화면
+let lastActiveId = null; // 진행 중인 것을 본 마지막 문제 번호
+function renderGame() {
+  const g = game;
+  const status = $("gameStatus");
+  const banner = $("banner");
+  status.textContent = "";
+  board.classList.toggle("can-draw", !!(g && g.canDraw));
+  if (g && !g.canDraw) endStroke();
+
+  const r = g && g.round;
+  if (r && g.active) lastActiveId = r.id;
+  if (!r) {
+    status.textContent = "아직 문제가 없어요. 누구나 아래에서 새 문제를 낼 수 있어요.";
+  } else if (g.active && g.iAmDrawer) {
+    status.append("내가 그리는 중 · 정답: ");
+    status.append(el("b", "", g.myAnswer || "(이 기기에는 정답이 없어요)"));
+    status.append(" · 다른 사람이 대화창에 맞히길 기다려요.");
+  } else if (g.active) {
+    status.append(el("b", "", r.drawerName));
+    status.append(` 님이 그리는 중 · ${r.len}글자 · 대화창에 답을 적어 보세요.`);
+    if (!g.drawerOnline) status.append(" (그리던 사람이 나갔어요)");
+  } else {
+    status.textContent = "문제가 끝났어요. 누구나 새 문제를 낼 수 있어요.";
+  }
+
+  // "(별명) 님이 맞혔습니다" — 모두의 화면에
+  if (r && r.solved) {
+    banner.textContent = `${r.solved.name} 님이 맞혔습니다!` + (r.solved.answer ? ` (정답: ${r.solved.answer})` : "");
+    banner.classList.add("show");
+    if (lastActiveId === r.id) { // 풀리는 순간을 본 경우에만 반짝
+      lastActiveId = null;
+      banner.classList.remove("flash"); void banner.offsetWidth; banner.classList.add("flash");
+    }
+  } else if (r && r.ended) {
+    banner.textContent = `${r.drawerName} 님이 정답을 공개했어요` + (r.ended.answer ? `: ${r.ended.answer}` : ".");
+    banner.classList.add("show");
+  } else {
+    banner.classList.remove("show", "flash");
+  }
+
+  $("tools").classList.toggle("show", !!(g && g.canDraw));
+  const canStart = !!(g && g.canStart);
+  $("startForm").classList.toggle("show", canStart);
+  $("startNote").textContent = g && g.active && !g.drawerOnline
+    ? "그리던 사람이 나가서 새 문제를 낼 수 있어요."
+    : "정답은 나만 보이고, 데이터베이스에는 알아볼 수 없게 바꿔서 넣어요.";
+  queueDraw();
+}
+
+$("startForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  clearError();
+  const btn = $("startBtn");
+  btn.disabled = true;
+  try {
+    await startRound($("answer").value);
+    $("answer").value = "";
+  } catch (err) {
+    showError(err);
+  } finally {
+    btn.disabled = false;
+  }
+});
+$("clearBtn").addEventListener("click", async () => {
+  clearError();
+  try { await clearDrawing(); } catch (err) { showError(err); }
+});
+$("endBtn").addEventListener("click", async () => {
+  clearError();
+  try { await endRound(); } catch (err) { showError(err); }
+});
 
 // ── 들어가기 ──
 async function enter(code, name) {
@@ -243,20 +465,20 @@ async function enter(code, name) {
   setBusy(true);
   try {
     const fresh = new Map(); // 새 방의 말. 들어가기가 성공하면 이걸로 바꾼다
+    let mine = false;        // 이 방의 값인지
     joined = await joinRoom(code, name, {
-      onPeople: renderPeople,
+      onPeople: (list) => { people = list; renderPeople(); },
       onMessage: (m) => { fresh.set(m.id, m); if (messages === fresh) renderMessages(); },
+      onGame: (g) => { game = g; mine = true; renderGame(); renderPeople(); },
       onError: showError,
     });
     messages = fresh;
+    if (!mine) { game = null; lastActiveId = null; renderGame(); }
     store.set(NAME_KEY, joined.name);
     $("code").value = joined.code;
     $("name").value = joined.name;
-    $("roomTitle").innerHTML = "";
-    $("roomTitle").append("방 코드 ");
-    const b = document.createElement("b");
-    b.textContent = joined.code;
-    $("roomTitle").append(b, ` · 내 별명 ${joined.name}`);
+    $("roomTitle").textContent = "";
+    $("roomTitle").append("방 코드 ", el("b", "", joined.code), ` · 내 별명 ${joined.name}`);
     $("roomArea").classList.add("show");
     renderMessages();
     history.replaceState(null, "", "#" + joined.code); // 주소에 방 코드 → 돌아오면 다시 들어온다
@@ -268,7 +490,7 @@ async function enter(code, name) {
   }
 }
 
-// ── ① 방 만들기 ──
+// ── 방 만들기 ──
 $("createBtn").addEventListener("click", async () => {
   clearError();
   setBusy(true);
@@ -276,9 +498,7 @@ $("createBtn").addEventListener("click", async () => {
     const code = await createRoom();
     const p = $("newCode");
     p.textContent = "새 방 코드: ";
-    const b = document.createElement("b");
-    b.textContent = code;
-    p.append(b, " — 친구에게 알려 주고, 별명을 적고 들어가기를 누르세요.");
+    p.append(el("b", "", code), " — 친구에게 알려 주고, 별명을 적고 들어가기를 누르세요.");
     p.hidden = false;
     $("code").value = code;
     $("name").focus();
@@ -299,7 +519,7 @@ $("joinForm").addEventListener("submit", (e) => {
   enter($("code").value, $("name").value);
 });
 
-// ── 보내기 ──
+// ── 보내기 (답 쓰기) ──
 $("text").addEventListener("input", () => {
   $("count").textContent = `${$("text").value.length} / ${TEXT_MAX}`;
 });
@@ -320,6 +540,7 @@ $("sendForm").addEventListener("submit", async (e) => {
 });
 
 // ── 시작: 저절로 익명 로그인 ──
+renderGame();
 const savedName = store.get(NAME_KEY);
 if (savedName) $("name").value = savedName;
 const hashCode = location.hash.slice(1).toUpperCase();
