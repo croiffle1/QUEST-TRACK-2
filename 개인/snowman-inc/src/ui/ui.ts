@@ -1,6 +1,14 @@
-/** 화면 UI: 상단 HUD · 왼쪽 재료/파츠 패널 · 오른쪽 주문 카드 · 알림 · 시작/끝 창 */
+/**
+ * 화면 UI (HUD)
+ * - 상단: 자금 · 매출 · 날짜 + 12/24 카운트다운 · 기온 · 명성 · 레전드 · 효과음 · 속도
+ * - 왼쪽: 재료 트레이 (눈 창고 · 작업대 단 편집 · 파츠 · 감정 미리보기)
+ * - 오른쪽: 탭 [주문 | 업그레이드] — 주문 카드(이벤트 포함), 업그레이드(비용 곡선 가격)
+ * - 등급 모달: 판매 · 붕괴 · 진열 감정 결과
+ * - 시작 / 끝 창, 알림
+ */
+import './hud.css';
 import type { Game } from '../game/Game';
-import type { Grade, GradeResult, PartSlot, SnowBall, SnowTypeId } from '../game/types';
+import type { Grade, GradeResult, Order, PartSlot, SnowBall, SnowTypeId, UpgradeId } from '../game/types';
 import {
   CONFIG,
   PARTS,
@@ -9,6 +17,7 @@ import {
   SLOT_LABEL,
   SLOT_ORDER,
   SNOW_ORDER,
+  SNOW_MELT_START,
   SNOW_TYPES,
   TAG_LABEL,
   UPGRADES,
@@ -16,8 +25,11 @@ import {
   partsCost,
   snowNeeds,
   snowUnitPrice,
+  upgradeCost,
 } from '../game/economy';
-import { PHASE_LABEL, VILLAIN_INFO, VISITOR_INFO, phaseOf } from '../game/events';
+import { PHASE_LABEL, VILLAIN_INFO, VISITOR_INFO, canRepel, countdown, eventPhase, phaseOf } from '../game/events';
+import { Sfx } from './sfx';
+import type { SfxName } from './sfx';
 
 export interface UIElements {
   hud: HTMLElement;
@@ -26,6 +38,8 @@ export interface UIElements {
   toast: HTMLElement;
   overlay: HTMLElement;
 }
+
+type RightTab = 'orders' | 'upgrades';
 
 const fmt = (n: number) => `${Math.round(n).toLocaleString('ko-KR')}G`;
 const hex = (c: number) => `#${c.toString(16).padStart(6, '0')}`;
@@ -38,10 +52,21 @@ const gradeChip = (g: Grade) => `<span class="grade g-${g}">${g}</span>`;
 const bar = (label: string, v: number) =>
   `<div class="bar"><span>${label}</span><i><b style="width:${Math.round(v * 100)}%"></b></i><em>${Math.round(v * 100)}</em></div>`;
 
-function q<T extends HTMLElement = HTMLElement>(root: HTMLElement, sel: string): T {
+function q<T extends HTMLElement = HTMLElement>(root: ParentNode, sel: string): T {
   const el = root.querySelector<T>(sel);
   if (!el) throw new Error(`UI 요소를 찾을 수 없어요: ${sel}`);
   return el;
+}
+
+/** 알림 문구 → 효과음 */
+function soundFor(msg: string): SfxName | null {
+  if (msg.startsWith('💥')) return 'collapse';
+  if (msg.startsWith('💨') || msg.startsWith('🐧')) return 'repel';
+  if (msg.includes('노려요') || msg.includes('다가와요')) return 'alert';
+  if (msg.startsWith('💸') || msg.startsWith('🔒') || msg.includes('모자라요')) return 'error';
+  if (msg.startsWith('❄️') && msg.includes('구입')) return 'buy';
+  if (msg.includes('설치 완료')) return 'upgrade';
+  return null;
 }
 
 export class GameUI {
@@ -49,10 +74,15 @@ export class GameUI {
   speed = 0;
   private readonly game: Game;
   private readonly els: UIElements;
+  private readonly sfx = new Sfx();
   private readonly hudStats: HTMLElement;
+  private readonly soundBtn: HTMLButtonElement;
   private readonly tiersBox: HTMLElement;
   private readonly partsBox: HTMLElement;
   private readonly previewBox: HTMLElement;
+  private readonly modal: HTMLElement;
+  private modalTimer = 0;
+  private tab: RightTab = 'orders';
   private tierCount = 0;
   private sigLeft = '';
   private sigHud = '';
@@ -64,9 +94,11 @@ export class GameUI {
     this.game = game;
     this.els = els;
 
+    // ── 상단 HUD
     els.hud.innerHTML = `
       <div class="brand">⛄ 눈사람 공방 <small>Snowman Inc.</small></div>
       <div class="hud-stats"></div>
+      <button class="sound" type="button" title="효과음 켜기/끄기"></button>
       <div class="speed">
         <button data-speed="0" title="멈춤">⏸</button>
         <button data-speed="1">1×</button>
@@ -74,14 +106,26 @@ export class GameUI {
         <button data-speed="8">8×</button>
       </div>`;
     this.hudStats = q(els.hud, '.hud-stats');
+    this.soundBtn = q<HTMLButtonElement>(els.hud, 'button.sound');
+    this.renderSoundBtn();
     els.hud.addEventListener('click', (e) => {
-      const btn = (e.target as HTMLElement).closest<HTMLElement>('[data-speed]');
-      if (btn && this.started) this.setSpeed(Number(btn.dataset.speed));
+      const t = e.target as HTMLElement;
+      if (t.closest('button.sound')) {
+        this.sfx.toggle();
+        this.renderSoundBtn();
+        return;
+      }
+      const btn = t.closest<HTMLElement>('[data-speed]');
+      if (btn && this.started) {
+        this.setSpeed(Number(btn.dataset.speed));
+        this.sfx.play('click');
+      }
     });
 
+    // ── 왼쪽 재료 트레이
     els.left.innerHTML = `
       <section>
-        <h2>❄️ 눈 창고</h2>
+        <h2>❄️ 재료 트레이 <small>눈 1개 단가 · 녹는 온도</small></h2>
         <div class="snow-list">${SNOW_ORDER.map((id) => this.snowRowHtml(id)).join('')}</div>
       </section>
       <section>
@@ -102,9 +146,22 @@ export class GameUI {
     this.buildParts();
     this.bindLeft();
 
+    // ── 오른쪽 · 모달
     els.right.addEventListener('click', (e) => this.onRightClick(e));
     els.overlay.addEventListener('click', (e) => this.onOverlayClick(e));
-    game.onMessage((m) => this.toast(m));
+    this.modal = document.createElement('div');
+    this.modal.className = 'grade-modal';
+    this.modal.addEventListener('click', () => this.closeModal());
+    document.body.appendChild(this.modal);
+
+    game.onMessage((m) => {
+      this.toast(m);
+      const s = soundFor(m);
+      if (s) this.sfx.play(s);
+    });
+    game.onCollapse((c) =>
+      this.showGrade('💥 와르르!', null, c.reason, game.evaluateSnowman(c.snowman)),
+    );
   }
 
   setSpeed(n: number): void {
@@ -121,25 +178,31 @@ export class GameUI {
     this.renderOverlay();
   }
 
-  // ── HUD ──────────────────────────────────────────
+  // ── 상단 HUD ─────────────────────────────────────
+  private renderSoundBtn(): void {
+    this.soundBtn.textContent = this.sfx.enabled ? '🔊' : '🔇';
+    this.soundBtn.classList.toggle('off', !this.sfx.enabled);
+  }
+
   private renderHud(): void {
     const s = this.game.state;
     const pct = Math.min(100, (s.revenue / CONFIG.targetRevenue) * 100);
-    const dLeft = Math.max(0, CONFIG.endDay - s.clock.day);
+    const cd = countdown(s.clock);
     const html = `
-      <span class="chip">💰 ${fmt(s.money)}</span>
-      <span class="chip wide">📈 매출 ${fmt(s.revenue)} / ${fmt(CONFIG.targetRevenue)}<i class="mini"><b style="width:${pct.toFixed(1)}%"></b></i></span>
-      <span class="chip">📅 12월 ${s.clock.day}일 ${clock(s.clock.hour)} <small>D-${dLeft}</small></span>
-      <span class="chip ${s.temperature > 0 ? 'warm' : 'cold'}">🌡️ ${s.temperature.toFixed(1)}°C · ${PHASE_LABEL[phaseOf(s.clock.hour)]}</span>
-      <span class="chip">⭐ 명성 ${s.fame.toFixed(1)}</span>
-      <span class="chip ${s.legendMade ? 'done' : ''}">👑 레전드 ${s.legendMade ? '완성' : '미완성'}</span>`;
+      <span class="chip money">💰 ${fmt(s.money)}</span>
+      <span class="chip wide">📈 ${fmt(s.revenue)} / ${fmt(CONFIG.targetRevenue)}<i class="mini"><b style="width:${pct.toFixed(1)}%"></b></i></span>
+      <span class="chip">📅 12월 ${s.clock.day}일 ${clock(s.clock.hour)}</span>
+      <span class="chip ${cd.urgent ? 'urgent' : ''}" title="12월 24일 ${CONFIG.endHour}시 마감">🎄 ${cd.label}</span>
+      <span class="chip ${s.temperature > -3 ? 'warm' : 'cold'}" title="-3°C 위에서 진열 눈사람이 녹아요">🌡️ ${s.temperature.toFixed(1)}°C · ${PHASE_LABEL[phaseOf(s.clock.hour)]}</span>
+      <span class="chip">⭐ ${s.fame.toFixed(1)}</span>
+      <span class="chip ${s.legendMade ? 'done' : ''}">👑 ${s.legendMade ? '레전드 완성' : '레전드 미완성'}</span>`;
     if (html !== this.sigHud) {
       this.sigHud = html;
       this.hudStats.innerHTML = html;
     }
   }
 
-  // ── 왼쪽 패널 ─────────────────────────────────────
+  // ── 왼쪽 재료 트레이 ──────────────────────────────
   private snowRowHtml(id: SnowTypeId): string {
     const spec = SNOW_TYPES[id];
     const tags = spec.tags.map((t) => `<span class="tag">${TAG_LABEL[t]}</span>`).join('');
@@ -148,7 +211,7 @@ export class GameUI {
         <span class="swatch" style="background:${hex(spec.color)}"></span>
         <div class="snow-info">
           <b>${spec.name}</b> ${tags}
-          <small>${spec.desc} · 내구 ${spec.durability} · 품질 ${spec.quality}</small>
+          <small>${spec.desc} · 품질 ${spec.quality} · 내구 ${spec.durability} · ${SNOW_MELT_START[id]}°C부터 녹음</small>
         </div>
         <div class="snow-buy">
           <span class="stock" data-stock="${id}">0</span>
@@ -195,14 +258,15 @@ export class GameUI {
       return `<label class="part-row"><span>${SLOT_LABEL[slot]}${req ? ' *' : ''}</span>
         <select data-slot="${slot}"><option value="">없음</option>${options}</select></label>`;
     }).join('');
-    this.syncPartSelects();
   }
 
+  /** 선택 상자 값 · 잠금 표시를 상태에 맞춤 (3D 에서 파츠를 바꿔도 따라옴) */
   private syncPartSelects(): void {
     const s = this.game.state;
     this.partsBox.querySelectorAll<HTMLSelectElement>('select[data-slot]').forEach((sel) => {
       const slot = sel.dataset.slot as PartSlot;
-      sel.value = s.bench.parts.find((p) => PARTS[p].slot === slot) ?? '';
+      const want = s.bench.parts.find((p) => PARTS[p].slot === slot) ?? '';
+      if (sel.value !== want && document.activeElement !== sel) sel.value = want;
       for (const opt of Array.from(sel.options)) {
         if (!opt.value) continue;
         const spec = PARTS[opt.value as keyof typeof PARTS];
@@ -222,7 +286,8 @@ export class GameUI {
       else if (t.dataset.tiers) {
         this.game.setTierCount(Number(t.dataset.tiers) === 3 ? 3 : 2);
         this.buildTiers();
-      } else if (t.dataset.act === 'display') this.game.displayFromBench();
+        this.sfx.play('click');
+      } else if (t.dataset.act === 'display') this.displayFromBench();
     });
     left.addEventListener('input', (e) => {
       const el = e.target as HTMLInputElement | HTMLSelectElement;
@@ -241,6 +306,7 @@ export class GameUI {
       } else if (el.dataset.slot) {
         const val = el.value as keyof typeof PARTS | '';
         this.game.setSlotPart(el.dataset.slot as PartSlot, val || null);
+        this.sfx.play('click');
       }
     });
   }
@@ -250,7 +316,6 @@ export class GameUI {
     if (s.bench.balls.length !== this.tierCount) this.buildTiers();
     const sig = JSON.stringify([s.inventory, s.money, s.upgrades, s.bench, s.fame, s.events.length]);
     if (sig === this.sigLeft) return;
-    const upgradesChanged = this.sigLeft === '' || !this.sigLeft.includes(JSON.stringify(s.upgrades));
     this.sigLeft = sig;
 
     for (const id of SNOW_ORDER) {
@@ -261,15 +326,14 @@ export class GameUI {
         b.disabled = s.money < price * Number(b.dataset.qty);
       });
     }
-    if (upgradesChanged) this.syncPartSelects();
+    this.syncPartSelects();
 
     const g = this.game.previewBench();
     const needs = snowNeeds(s.bench.balls);
     const needHtml = SNOW_ORDER.filter((id) => needs[id])
       .map((id) => {
         const n = needs[id] ?? 0;
-        const ok = s.inventory[id] >= n;
-        return `<span class="${ok ? 'ok' : 'bad'}">${SNOW_TYPES[id].name} ${n}/${s.inventory[id]}</span>`;
+        return `<span class="${s.inventory[id] >= n ? 'ok' : 'bad'}">${SNOW_TYPES[id].name} ${n}/${s.inventory[id]}</span>`;
       })
       .join(' ');
     this.previewBox.innerHTML = `
@@ -283,105 +347,203 @@ export class GameUI {
       ${g.legend ? '<div class="legend">👑 이대로 팔면 레전드 눈사람!</div>' : ''}`;
   }
 
-  // ── 오른쪽 패널 ───────────────────────────────────
+  // ── 오른쪽: 탭 ───────────────────────────────────
   private renderRight(): void {
     const s = this.game.state;
-    const orders = s.orders
-      .map((o) => {
-        const bench = this.game.previewBench(o);
-        const wants = [
-          `<span class="tag strong">${o.wantTiers}단</span>`,
-          ...o.wantTags.map((t) => `<span class="tag">${TAG_LABEL[t]}</span>`),
-          ...o.wantParts.map((p) => `<span class="tag part">${PARTS[p].name}</span>`),
-        ].join('');
-        const slotButtons = s.display
-          .map((d, i) => {
-            if (!d.snowman) return '';
-            const r = this.game.evaluateSnowman(d.snowman, o);
-            return `<button data-act="deliver" data-order="${o.id}" data-src="${i}">진열 ${i + 1}번 ${gradeChip(r.grade)} ${fmt(r.price + r.tip)}</button>`;
-          })
-          .join('');
-        const pct = Math.max(0, (o.patience / o.maxPatience) * 100);
-        return `
-        <div class="card order">
-          <div class="card-head"><b>🧑 ${o.customer}</b><span class="reward">보상 ×${o.rewardMult.toFixed(1)}</span></div>
-          <i class="patience ${pct < 30 ? 'low' : ''}"><b style="width:${Math.round(pct / 5) * 5}%"></b></i>
-          <div class="wants">${wants}</div>
-          ${this.previewLine(bench)}
-          <div class="actions">
-            <button class="primary" data-act="deliver" data-order="${o.id}" data-src="bench">작업대에서 납품</button>${slotButtons}
-          </div>
-        </div>`;
-      })
-      .join('');
-
-    const slots = s.display
-      .map((d, i) => {
-        if (!d.snowman) return `<div class="card slot empty"><b>${i + 1}번</b> 비어 있음</div>`;
-        const r = this.game.evaluateSnowman(d.snowman);
-        const cond = Math.round(d.snowman.condition * 100);
-        return `<div class="card slot"><b>${i + 1}번</b> ${gradeChip(r.grade)}
-          <span class="cond ${cond < 40 ? 'low' : ''}">상태 ${cond}%</span>
-          <button data-act="sell" data-slot="${i}">판매 ${fmt(Math.round(r.price * 0.85))}</button></div>`;
-      })
-      .join('');
-
-    const events = s.events
-      .map((ev) => {
-        if (ev.type === 'villain') {
-          const info = VILLAIN_INFO[ev.kind];
-          return `<div class="card event villain">${info.icon} <b>${info.name}</b> → ${ev.targetSlot + 1}번 진열대
-            <small>${info.desc}</small>
-            <button data-act="repel" data-event="${ev.id}">쫓아내기!</button></div>`;
-        }
-        const info = VISITOR_INFO[ev.kind];
-        return `<div class="card event visitor">${info.icon} <b>${info.name}</b> 방문 중 <small>${info.desc}</small></div>`;
-      })
-      .join('');
-
-    const upgrades = UPGRADE_ORDER.map((id) => {
-      const u = UPGRADES[id];
-      const owned = s.upgrades[id];
-      return `<div class="card upgrade ${owned ? 'owned' : ''}">
-        <div><b>${u.icon} ${u.name}</b><small>${u.desc}</small></div>
-        ${owned ? '<span class="done">✔ 설치됨</span>' : `<button data-act="upgrade" data-up="${id}" ${s.money < u.cost ? 'disabled' : ''}>${fmt(u.cost)}</button>`}
+    const affordable = UPGRADE_ORDER.filter((id) => !s.upgrades[id] && s.money >= upgradeCost(id, s.upgrades)).length;
+    const tabs = `
+      <div class="tabs">
+        <button data-tab="orders" class="${this.tab === 'orders' ? 'on' : ''}">📋 주문 <b>${s.orders.length}</b>${s.events.some((e) => e.type === 'villain') ? ' <i class="dot"></i>' : ''}</button>
+        <button data-tab="upgrades" class="${this.tab === 'upgrades' ? 'on' : ''}">🛠️ 업그레이드${affordable ? ` <b>${affordable}</b>` : ''}</button>
       </div>`;
-    }).join('');
-
-    const html = `
-      <section><h2>📋 주문 (${s.orders.length})</h2>${orders || '<p class="hint">손님을 기다리는 중… (영업 8시~21시)</p>'}</section>
-      <section><h2>🏪 진열대</h2>${slots}</section>
-      ${events ? `<section><h2>🚨 이벤트</h2>${events}</section>` : ''}
-      <section><h2>🛠️ 업그레이드</h2>${upgrades}</section>`;
+    const body = this.tab === 'orders' ? this.ordersTab() : this.upgradesTab();
+    const html = tabs + body;
     if (html !== this.sigRight) {
       this.sigRight = html;
       this.els.right.innerHTML = html;
     }
   }
 
-  private previewLine(r: GradeResult): string {
-    if (r.collapsed) return `<div class="order-preview danger">작업대 눈사람은 무너질 거예요</div>`;
-    return `<div class="order-preview">작업대 예상 ${gradeChip(r.grade)} ${fmt(r.price)}${r.tip ? ` + 팁 ${fmt(r.tip)}` : ''}</div>`;
+  private ordersTab(): string {
+    const s = this.game.state;
+    const events = s.events
+      .map((ev) => {
+        const phase = eventPhase(ev);
+        if (ev.type === 'villain') {
+          const info = VILLAIN_INFO[ev.kind];
+          const state = phase === 'approach' ? '다가오는 중' : '노리는 중!';
+          return `<div class="card event villain ${phase}">${info.icon} <b>${info.name}</b> → ${ev.targetSlot + 1}번 · ${state}
+            <small>${info.desc}</small>
+            ${canRepel(ev) ? `<button data-act="repel" data-event="${ev.id}">쫓아내기!</button>` : ''}</div>`;
+        }
+        const info = VISITOR_INFO[ev.kind];
+        const state = phase === 'arrive' ? '도착 중' : phase === 'active' ? (ev.kind === 'appraiser' ? '감정 중 ×1.5' : '촬영 중 🔴') : '떠나는 중';
+        return `<div class="card event visitor ${phase}">${info.icon} <b>${info.name}</b> · ${state}<small>${info.desc}</small></div>`;
+      })
+      .join('');
+
+    const orders = s.orders.map((o) => this.orderCard(o)).join('');
+    const slots = s.display
+      .map((d, i) => {
+        if (!d.snowman) return `<div class="card slot empty"><b>${i + 1}번</b> 비어 있음</div>`;
+        const r = this.game.evaluateSnowman(d.snowman);
+        const cond = Math.round(d.snowman.condition * 100);
+        return `<div class="card slot"><b>${i + 1}번</b> ${gradeChip(r.grade)}
+          <span class="cond ${cond < 40 ? 'low' : ''}"><i style="width:${cond}%"></i>${cond}%</span>
+          <button data-act="sell" data-slot="${i}">판매 ${fmt(Math.round(r.price * 0.85))}</button></div>`;
+      })
+      .join('');
+
+    return `
+      ${events ? `<section><h2>🚨 지금 일어나는 일</h2>${events}</section>` : ''}
+      <section><h2>📋 주문 카드</h2>${orders || '<p class="hint">손님을 기다리는 중… (영업 8시~21시)</p>'}</section>
+      <section><h2>🏪 진열대</h2>${slots}</section>`;
+  }
+
+  private orderCard(o: Order): string {
+    const s = this.game.state;
+    const bench = this.game.previewBench(o);
+    const wants = [
+      `<span class="tag strong">${o.wantTiers}단</span>`,
+      ...o.wantTags.map((t) => `<span class="tag">${TAG_LABEL[t]}</span>`),
+      ...o.wantParts.map((p) => `<span class="tag part">${PARTS[p].name}</span>`),
+    ].join('');
+    const slotButtons = s.display
+      .map((d, i) => {
+        if (!d.snowman) return '';
+        const r = this.game.evaluateSnowman(d.snowman, o);
+        return `<button data-act="deliver" data-order="${o.id}" data-src="${i}">진열 ${i + 1}번 ${gradeChip(r.grade)} ${fmt(r.price + r.tip)}</button>`;
+      })
+      .join('');
+    const pct = Math.max(0, (o.patience / o.maxPatience) * 100);
+    const preview = bench.collapsed
+      ? `<div class="order-preview danger">작업대 눈사람은 무너질 거예요</div>`
+      : `<div class="order-preview">작업대 예상 ${gradeChip(bench.grade)} ${fmt(bench.price)}${bench.tip ? ` + 팁 ${fmt(bench.tip)}` : ''}</div>`;
+    return `
+      <div class="card order">
+        <div class="card-head"><b>🧑 ${o.customer}</b><span class="reward">보상 ×${o.rewardMult.toFixed(1)}</span></div>
+        <i class="patience ${pct < 30 ? 'low' : ''}"><b style="width:${Math.round(pct / 5) * 5}%"></b></i>
+        <div class="wants">${wants}</div>
+        ${preview}
+        <div class="actions">
+          <button class="primary" data-act="deliver" data-order="${o.id}" data-src="bench">작업대에서 납품</button>${slotButtons}
+        </div>
+      </div>`;
+  }
+
+  private upgradesTab(): string {
+    const s = this.game.state;
+    const owned = UPGRADE_ORDER.filter((id) => s.upgrades[id]).length;
+    const cards = UPGRADE_ORDER.map((id) => {
+      const u = UPGRADES[id];
+      if (s.upgrades[id]) {
+        return `<div class="card upgrade owned"><div><b>${u.icon} ${u.name}</b><small>${u.desc}</small></div><span class="done">✔ 설치됨</span></div>`;
+      }
+      const cost = upgradeCost(id, s.upgrades);
+      const up = cost > u.cost ? `<s>${fmt(u.cost)}</s>` : '';
+      return `<div class="card upgrade"><div><b>${u.icon} ${u.name}</b><small>${u.desc}</small></div>
+        <button data-act="upgrade" data-up="${id}" ${s.money < cost ? 'disabled' : ''}>${up}${fmt(cost)}</button></div>`;
+    }).join('');
+    return `<section>
+      <p class="hint">업그레이드를 하나 살 때마다 남은 업그레이드가 20%씩 비싸져요. (보유 ${owned}/${UPGRADE_ORDER.length})</p>
+      ${cards}</section>`;
   }
 
   private onRightClick(e: MouseEvent): void {
-    const btn = (e.target as HTMLElement).closest<HTMLElement>('button[data-act]');
+    const target = e.target as HTMLElement;
+    const tabBtn = target.closest<HTMLElement>('[data-tab]');
+    if (tabBtn) {
+      this.tab = tabBtn.dataset.tab as RightTab;
+      this.sfx.play('click');
+      return;
+    }
+    const btn = target.closest<HTMLElement>('button[data-act]');
     if (!btn || btn.hasAttribute('disabled')) return;
     const d = btn.dataset;
     switch (d.act) {
       case 'deliver':
-        this.game.deliverToOrder(Number(d.order), d.src === 'bench' ? 'bench' : Number(d.src));
+        this.deliver(Number(d.order), d.src === 'bench' ? 'bench' : Number(d.src));
         break;
       case 'sell':
-        this.game.sellDisplay(Number(d.slot));
+        this.sell(Number(d.slot));
         break;
       case 'repel':
         this.game.repel(Number(d.event));
         break;
       case 'upgrade':
-        this.game.buyUpgrade(d.up as keyof typeof UPGRADES);
+        this.game.buyUpgrade(d.up as UpgradeId);
         break;
     }
+  }
+
+  // ── 판매 · 진열 (결과를 등급 모달로) ──────────────
+  /** 판매 직전에 감정 결과를 미리 구해 두고, 판매 수가 늘었으면 그 결과를 보여 줌 */
+  private deliver(orderId: number, source: 'bench' | number): void {
+    const s = this.game.state;
+    const order = s.orders.find((o) => o.id === orderId);
+    if (!order) return;
+    const sm = source === 'bench' ? s.bench : s.display[source]?.snowman;
+    if (!sm) return;
+    const result = this.game.evaluateSnowman(sm, order);
+    const sold = s.stats.sold;
+    const wasLegend = s.legendMade;
+    this.game.deliverToOrder(orderId, source);
+    if (s.stats.sold > sold) this.showGrade(`${order.customer} 손님에게 납품`, result, null, null, !wasLegend && s.legendMade);
+  }
+
+  private sell(slot: number): void {
+    const s = this.game.state;
+    const sm = s.display[slot]?.snowman;
+    if (!sm) return;
+    const r = this.game.evaluateSnowman(sm);
+    const result: GradeResult = { ...r, price: Math.round(r.price * 0.85) };
+    const sold = s.stats.sold;
+    const wasLegend = s.legendMade;
+    this.game.sellDisplay(slot);
+    if (s.stats.sold > sold) this.showGrade(`${slot + 1}번 진열대 판매`, result, null, null, !wasLegend && s.legendMade);
+  }
+
+  private displayFromBench(): void {
+    const s = this.game.state;
+    const before = s.display.filter((d) => d.snowman).length;
+    const result = this.game.previewBench();
+    this.game.displayFromBench();
+    if (s.display.filter((d) => d.snowman).length > before) this.showGrade('진열 감정서', { ...result, price: Math.round(result.price * 0.85), tip: 0 }, null, null, false, true);
+  }
+
+  // ── 등급 모달 ────────────────────────────────────
+  private showGrade(title: string, r: GradeResult | null, collapseReason: string | null, ghost: GradeResult | null, legend = false, appraisalOnly = false): void {
+    window.clearTimeout(this.modalTimer);
+    if (!r) {
+      this.sfx.play('collapse');
+      this.modal.innerHTML = `<div class="gm-card collapse">
+        <div class="gm-title">${title}</div>
+        <div class="gm-grade g-C">💥</div>
+        <p>${collapseReason ?? '균형이 무너졌어요'}</p>
+        ${ghost ? `<small>무너지지 않았다면 ${gradeChip(ghost.grade)} 정도였어요. 재료는 잃었어요.</small>` : ''}
+        <small class="gm-close">눌러서 닫기</small></div>`;
+    } else {
+      this.sfx.play(legend || r.grade === 'SSS' ? 'fanfare' : appraisalOnly ? 'click' : 'sell');
+      const synergyNotes = r.notes.filter((n) => n.includes('시너지'));
+      const otherNotes = r.notes.filter((n) => !n.includes('시너지')).slice(0, 3);
+      this.modal.innerHTML = `<div class="gm-card ${legend ? 'legend' : ''}">
+        <div class="gm-title">${title}</div>
+        ${legend ? '<div class="gm-legend">👑 레전드 눈사람 완성!</div>' : ''}
+        <div class="gm-grade g-${r.grade}">${r.grade}</div>
+        <div class="gm-score">점수 ${Math.round(r.score * 100)}</div>
+        ${bar('황금비', r.breakdown.golden)}${bar('균형', r.breakdown.balance)}${bar('파츠', r.breakdown.partMatch)}${bar('재질', r.breakdown.quality)}
+        <div class="gm-money">${appraisalOnly ? '예상 판매가' : '받은 돈'} <b>${fmt(r.price)}</b>${r.tip ? ` + 팁 <b>${fmt(r.tip)}</b>` : ''}</div>
+        ${synergyNotes.map((n) => `<div class="gm-syn">${n}</div>`).join('')}
+        ${otherNotes.map((n) => `<div class="note">· ${n}</div>`).join('')}
+        <small class="gm-close">눌러서 닫기</small></div>`;
+    }
+    this.modal.classList.add('show');
+    this.modalTimer = window.setTimeout(() => this.closeModal(), legend ? 6000 : 3200);
+  }
+
+  private closeModal(): void {
+    window.clearTimeout(this.modalTimer);
+    this.modal.classList.remove('show');
   }
 
   // ── 시작 · 끝 창 ──────────────────────────────────
@@ -391,13 +553,13 @@ export class GameUI {
     if (!this.started) {
       html = `<div class="modal">
         <h1>⛄ 눈사람 공방</h1>
-        <p>12월 1일, 작은 눈사람 가게를 열었어요.<br>크리스마스 이브(<b>12월 24일 20시</b>)까지 두 가지를 해내면 성공!</p>
+        <p>12월 1일, 작은 눈사람 가게를 열었어요.<br>크리스마스 이브(<b>12월 24일 ${CONFIG.endHour}시</b>)까지 두 가지를 해내면 성공!</p>
         <ul>
           <li>📈 누적 매출 <b>${fmt(CONFIG.targetRevenue)}</b></li>
           <li>👑 <b>레전드 눈사람</b> 판매 — SSS 등급 · 3단 · 빙하 눈 포함 · 산타 모자</li>
         </ul>
         <p class="small">눈을 사고 → 작업대에서 크기·좌우를 맞춰 쌓고 → 파츠를 달아 → 주문에 납품하거나 진열하세요.<br>
-        낮에는 진열한 눈사람이 녹고, 밤에는 토끼·고라니가 당근을 노려요. 3D 화면의 빌런을 눌러 쫓아내세요.</p>
+        파츠 조합 시너지(예: 산타 모자 + 목도리)는 점수를 올려 줘요. 따뜻하면 진열 눈사람이 녹고, 밤에는 토끼·고라니가 당근을 노려요.</p>
         <button class="primary big" data-start>가게 문 열기</button>
       </div>`;
     } else if (s.over) {
@@ -414,6 +576,7 @@ export class GameUI {
       </div>`;
     }
     if (html === this.sigOverlay) return;
+    if (s.over && !this.sigOverlay.includes('data-restart')) this.sfx.play(s.over === 'win' ? 'fanfare' : 'error');
     this.sigOverlay = html;
     this.els.overlay.innerHTML = html;
     this.els.overlay.classList.toggle('show', html !== '');
@@ -424,6 +587,7 @@ export class GameUI {
     if (t.closest('[data-start]')) {
       this.started = true;
       this.setSpeed(1);
+      this.sfx.play('fanfare');
     } else if (t.closest('[data-restart]')) {
       location.reload();
     }

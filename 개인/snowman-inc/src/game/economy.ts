@@ -1,4 +1,4 @@
-/** 경제: 카탈로그(눈·파츠·업그레이드), 원가, 판매가, 팁, 녹는 속도 */
+/** 경제: 카탈로그(눈 · 파츠 · 업그레이드), 원가, 판매가, 팁, 녹는 속도, 업그레이드 비용 곡선 */
 import type {
   GameState,
   Grade,
@@ -47,6 +47,19 @@ export const SNOW_TYPES: Record<SnowTypeId, SnowSpec> = {
   dirty: { id: 'dirty', name: '오염된 눈', desc: '거의 공짜, 품질 최악', price: 1, durability: 0.8, quality: 0.1, tags: ['dirty'], color: 0x9a9488 },
 };
 
+/**
+ * 재질별로 녹기 시작하는 온도(°C). 이 온도 위에서 빠르게 녹음.
+ * 진눈깨비는 물기가 많아 더 추워도 녹고, 빙하 눈은 0°C 가 넘어야 녹기 시작.
+ */
+export const SNOW_MELT_START: Record<SnowTypeId, number> = {
+  normal: -3,
+  firstSnow: -3,
+  squeaky: -2,
+  sleet: -5,
+  glacier: 0,
+  dirty: -4,
+};
+
 // ── 파츠 ───────────────────────────────────────────
 export const SLOT_ORDER: PartSlot[] = ['nose', 'eyes', 'arms', 'neck', 'face', 'head', 'hand'];
 export const REQUIRED_SLOTS: PartSlot[] = ['nose', 'eyes', 'arms'];
@@ -87,9 +100,10 @@ export const TAG_LABEL: Record<Tag, string> = {
   festive: '축제',
 };
 
-// ── 업그레이드 ─────────────────────────────────────
+// ── 업그레이드 · 비용 곡선 ─────────────────────────
 export const UPGRADE_ORDER: UpgradeId[] = ['snowBlower', 'shade', 'premiumParts', 'freezer', 'penguin', 'rudolph'];
 
+/** cost = 아무것도 없을 때의 기본값. 실제 값은 upgradeCost() */
 export const UPGRADES: Record<UpgradeId, UpgradeSpec> = {
   snowBlower: { id: 'snowBlower', name: '제설기', icon: '🚜', desc: '눈 값 30% 할인 + 매일 밤 일반 눈 8개', cost: 400 },
   shade: { id: 'shade', name: '그늘막', icon: '⛱️', desc: '낮에 진열대가 40% 덜 녹음', cost: 300 },
@@ -98,6 +112,24 @@ export const UPGRADES: Record<UpgradeId, UpgradeSpec> = {
   penguin: { id: 'penguin', name: '펭귄 알바', icon: '🐧', desc: '빌런을 잠시 뒤 저절로 쫓아냄', cost: 700 },
   rudolph: { id: 'rudolph', name: '루돌프 알바', icon: '🦌', desc: '손님이 더 자주 옴 + 영업 시간마다 일반 눈 1개', cost: 800 },
 };
+
+/** 이미 산 업그레이드 하나마다 다음 업그레이드가 이만큼 비싸짐 */
+export const UPGRADE_GROWTH = 1.2;
+
+export function ownedUpgradeCount(upgrades: Upgrades): number {
+  return UPGRADE_ORDER.filter((id) => upgrades[id]).length;
+}
+
+/** 지금 상태에서 id 업그레이드의 실제 가격 (10G 단위 반올림) */
+export function upgradeCost(id: UpgradeId, upgrades: Upgrades): number {
+  const owned = ownedUpgradeCount(upgrades) - (upgrades[id] ? 1 : 0);
+  return Math.round((UPGRADES[id].cost * Math.pow(UPGRADE_GROWTH, owned)) / 10) * 10;
+}
+
+/** 0개 ~ n개를 산 뒤의 가격표 (밸런스 확인용) */
+export function upgradeCostCurve(id: UpgradeId, steps = UPGRADE_ORDER.length): number[] {
+  return Array.from({ length: steps }, (_, n) => Math.round((UPGRADES[id].cost * Math.pow(UPGRADE_GROWTH, n)) / 10) * 10);
+}
 
 // ── 원가 ───────────────────────────────────────────
 /** 눈덩이 하나에 드는 눈 단위 수 */
@@ -126,21 +158,25 @@ export function materialCost(snowman: Pick<Snowman, 'balls' | 'parts'>): number 
   return snow + partsCost(snowman.parts);
 }
 
-/** 부피(r³) 가중 평균 내구도 */
-export function snowmanDurability(balls: SnowBall[]): number {
+/** 부피(r³) 가중 평균 */
+function volumeWeighted(balls: SnowBall[], value: (b: SnowBall) => number, empty: number): number {
   let w = 0;
   let sum = 0;
   for (const b of balls) {
     const v = b.radius ** 3;
     w += v;
-    sum += v * SNOW_TYPES[b.snow].durability;
+    sum += v * value(b);
   }
-  return w > 0 ? sum / w : 1;
+  return w > 0 ? sum / w : empty;
+}
+
+export function snowmanDurability(balls: SnowBall[]): number {
+  return volumeWeighted(balls, (b) => SNOW_TYPES[b.snow].durability, 1);
 }
 
 // ── 판매가 · 팁 ────────────────────────────────────
 export const GRADE_MULT: Record<Grade, number> = { C: 0.8, B: 1.15, A: 1.5, S: 2.1, SS: 3, SSS: 4.5 };
-const TIP_RATE: Record<Grade, number> = { C: 0, B: 0.03, A: 0.06, S: 0.1, SS: 0.15, SSS: 0.25 };
+export const TIP_RATE: Record<Grade, number> = { C: 0, B: 0.03, A: 0.06, S: 0.1, SS: 0.15, SSS: 0.25 };
 
 export interface PriceModifiers {
   appraiser: boolean;
@@ -160,18 +196,38 @@ export function tipAmount(price: number, grade: Grade, matchRatio: number, fame:
 }
 
 // ── 녹는 속도 ──────────────────────────────────────
-/** 게임 1시간 동안 줄어드는 상태값(condition) */
+const BASE_MELT = 0.02; // 녹는 온도보다 1°C 높을 때 1시간에 줄어드는 상태값
+const COLD_MELT = 0.002; // 녹는 온도 아래에서도 아주 조금은 줄어듦
+
+function upgradeMeltMult(upgrades: Upgrades, daytime: boolean): number {
+  let m = 1;
+  if (upgrades.freezer) m *= 0.25;
+  if (upgrades.shade && daytime) m *= 0.6;
+  return m;
+}
+
+/** (호환용) 녹는 온도 -3°C 기준, 내구도로 나눔. 게임 1시간 동안 줄어드는 condition */
 export function meltPerHour(temp: number, durability: number, upgrades: Upgrades, daytime: boolean): number {
-  if (temp <= -3) return 0.002 / durability;
-  let rate = (0.02 * (temp + 3)) / durability;
-  if (upgrades.freezer) rate *= 0.25;
-  if (upgrades.shade && daytime) rate *= 0.6;
-  return rate;
+  if (temp <= -3) return COLD_MELT / durability;
+  return ((BASE_MELT * (temp + 3)) / durability) * upgradeMeltMult(upgrades, daytime);
+}
+
+/** 재질 하나의 녹는 속도: 재질마다 녹기 시작하는 온도와 내구도가 다름 */
+export function snowMeltPerHour(id: SnowTypeId, temp: number, upgrades: Upgrades, daytime: boolean): number {
+  const spec = SNOW_TYPES[id];
+  const start = SNOW_MELT_START[id];
+  if (temp <= start) return COLD_MELT / spec.durability;
+  return ((BASE_MELT * (temp - start)) / spec.durability) * upgradeMeltMult(upgrades, daytime);
+}
+
+/** 눈사람 전체: 재질별 녹는 속도의 부피 가중 평균 */
+export function snowmanMeltPerHour(balls: SnowBall[], temp: number, upgrades: Upgrades, daytime: boolean): number {
+  return volumeWeighted(balls, (b) => snowMeltPerHour(b.snow, temp, upgrades, daytime), 0);
 }
 
 // ── 돈 ─────────────────────────────────────────────
 export function spend(state: GameState, amount: number): boolean {
-  if (state.money < amount) return false;
+  if (amount < 0 || state.money < amount) return false;
   state.money -= amount;
   return true;
 }
@@ -182,14 +238,16 @@ export function earn(state: GameState, amount: number): void {
 }
 
 export function buySnow(state: GameState, id: SnowTypeId, qty: number): boolean {
+  if (qty <= 0) return false;
   if (!spend(state, snowUnitPrice(id, state.upgrades) * qty)) return false;
   state.inventory[id] += qty;
   return true;
 }
 
+/** 비용 곡선이 적용된 가격으로 구매 */
 export function buyUpgrade(state: GameState, id: UpgradeId): boolean {
   if (state.upgrades[id]) return false;
-  if (!spend(state, UPGRADES[id].cost)) return false;
+  if (!spend(state, upgradeCost(id, state.upgrades))) return false;
   state.upgrades[id] = true;
   return true;
 }

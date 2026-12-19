@@ -1,0 +1,185 @@
+/* HUD 추가 스타일 (기본 레이아웃 · 카드는 style.css) */
+
+/* 상단 */
+.chip.money {
+  font-weight: 800;
+}
+.chip.urgent {
+  background: #ff3b30;
+  animation: hud-pulse 1s ease-in-out infinite;
+}
+@keyframes hud-pulse {
+  50% {
+    opacity: 0.65;
+  }
+}
+#hud button.sound {
+  background: #ffffff22;
+  color: #fff;
+  border: 0;
+  border-radius: 8px;
+  padding: 5px 9px;
+  font-size: 15px;
+  box-shadow: none;
+}
+#hud button.sound.off {
+  opacity: 0.55;
+}
+
+/* 오른쪽 탭 */
+.tabs {
+  position: sticky;
+  top: -10px;
+  z-index: 1;
+  display: flex;
+  gap: 4px;
+  margin: -10px -12px 10px;
+  padding: 8px 12px;
+  background: var(--cream);
+  border-bottom: 1px solid var(--line);
+}
+.tabs button {
+  flex: 1;
+  font-size: 13px;
+  padding: 7px 6px;
+}
+.tabs button.on {
+  background: var(--navy);
+  color: #fff;
+  border-color: var(--navy);
+}
+.tabs button b {
+  display: inline-block;
+  min-width: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--coral);
+  color: #fff;
+  font-size: 11px;
+}
+.tabs .dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--bad);
+  animation: hud-pulse 0.8s infinite;
+}
+
+/* 이벤트 단계 */
+.event.villain.lurk {
+  border-color: var(--bad);
+  box-shadow: 0 0 0 2px #ff3b3033;
+}
+.event.visitor.active {
+  border-color: #8e44ad;
+}
+.event.leave {
+  opacity: 0.6;
+}
+
+/* 진열 상태 막대 */
+.cond {
+  position: relative;
+  display: inline-block;
+  min-width: 62px;
+  padding: 0 4px;
+  border-radius: 6px;
+  background: var(--ice);
+  font-size: 11px;
+  overflow: hidden;
+}
+.cond i {
+  position: absolute;
+  inset: 0 auto 0 0;
+  background: #3ddc9755;
+  z-index: 0;
+}
+.cond.low i {
+  background: #ff3b3044;
+}
+
+.upgrade button s {
+  opacity: 0.5;
+  margin-right: 4px;
+}
+
+/* 등급 모달 */
+.grade-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  display: grid;
+  place-items: center;
+  background: #0d163655;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.2s;
+}
+.grade-modal.show {
+  opacity: 1;
+  pointer-events: auto;
+}
+.gm-card {
+  width: min(340px, 88vw);
+  padding: 18px 22px 12px;
+  border-radius: 18px;
+  background: var(--cream);
+  text-align: center;
+  box-shadow: 0 12px 40px #0006;
+  transform: scale(0.85);
+  transition: transform 0.25s cubic-bezier(0.3, 1.6, 0.5, 1);
+}
+.grade-modal.show .gm-card {
+  transform: scale(1);
+}
+.gm-card .bar {
+  text-align: left;
+}
+.gm-card.legend {
+  background: linear-gradient(160deg, #fff6cc, #fbf7ef 60%);
+  border: 2px solid #ffd23f;
+}
+.gm-card.collapse {
+  border: 2px solid #ffb3ab;
+}
+.gm-title {
+  font-weight: 800;
+  color: var(--navy);
+}
+.gm-legend {
+  margin-top: 4px;
+  font-weight: 900;
+  color: #b8860b;
+}
+.gm-grade {
+  display: inline-block;
+  margin: 8px 0 2px;
+  min-width: 96px;
+  padding: 4px 16px;
+  border-radius: 14px;
+  font-size: 52px;
+  font-weight: 900;
+  line-height: 1.1;
+  color: #fff;
+  background: #9aa5b5;
+}
+.gm-score {
+  color: #667;
+  font-size: 12px;
+  margin-bottom: 6px;
+}
+.gm-money {
+  margin: 8px 0 4px;
+  font-size: 15px;
+}
+.gm-syn {
+  font-size: 12px;
+  color: #7a4fb5;
+}
+.gm-close {
+  display: block;
+  margin-top: 8px;
+  color: #99a;
+  font-size: 11px;
+}
