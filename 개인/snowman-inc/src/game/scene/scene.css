@@ -1,0 +1,141 @@
+/* 3D 무대 위에 겹쳐 뜨는 도구 (카메라 단추 · 파츠 선반 · 드래그 칩). HUD 와는 따로 */
+.scene-overlay {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.scene-overlay > * {
+  pointer-events: auto;
+}
+
+.cam-bar {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 4px;
+  max-width: 330px;
+}
+.cam-bar button {
+  background: #ffffffdd;
+  border: 1px solid #dfe6f0;
+  border-radius: 9px;
+  padding: 5px 9px;
+  font-size: 12px;
+  cursor: pointer;
+  box-shadow: 0 2px 0 #c9d3e0;
+}
+.cam-bar button.on {
+  background: #1f3b70;
+  color: #fff;
+  border-color: #1f3b70;
+}
+.cam-bar kbd {
+  font-size: 10px;
+  opacity: 0.6;
+  font-family: inherit;
+}
+.cam-hint {
+  width: 100%;
+  text-align: right;
+  font-size: 11px;
+  color: #22304acc;
+  text-shadow: 0 1px 0 #fff;
+  pointer-events: none;
+}
+
+.part-tray {
+  position: absolute;
+  left: 50%;
+  bottom: 12px;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: stretch;
+  gap: 4px;
+  padding: 6px 8px;
+  background: #fbf7efe8;
+  border: 1px solid #dfe6f0;
+  border-radius: 14px;
+  box-shadow: 0 6px 18px #0002;
+  max-width: calc(100% - 20px);
+  overflow-x: auto;
+  touch-action: none;
+  user-select: none;
+}
+.tray-title {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  font-weight: 800;
+  font-size: 12px;
+  color: #1f3b70;
+  padding-right: 4px;
+  white-space: nowrap;
+}
+.tray-title small {
+  font-weight: 400;
+  font-size: 10px;
+  color: #778;
+}
+.part-tray button {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  min-width: 54px;
+  padding: 4px 4px 3px;
+  border-radius: 10px;
+  background: #fff;
+  border: 1px solid #dfe6f0;
+  cursor: grab;
+  box-shadow: 0 2px 0 #c9d3e0;
+}
+.part-tray button span {
+  font-size: 20px;
+  line-height: 1.1;
+}
+.part-tray button small {
+  font-size: 10px;
+  white-space: nowrap;
+}
+.part-tray button.on {
+  border-color: #3ddc97;
+  background: #eafff5;
+}
+.part-tray button.armed {
+  border-color: #ff6b5b;
+  background: #fff0ee;
+  box-shadow: 0 0 0 2px #ff6b5b55;
+}
+.part-tray button.locked {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+.part-tray button.locked small::before {
+  content: '🔒 ';
+}
+
+.drag-chip {
+  position: fixed;
+  z-index: 50;
+  display: none;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  background: #1f3b70e8;
+  color: #fff;
+  font-size: 12px;
+  pointer-events: none;
+  box-shadow: 0 4px 12px #0003;
+}
+.drag-chip span {
+  font-size: 18px;
+}
+.drag-chip small {
+  opacity: 0.8;
+}
+.drag-chip.snapped {
+  background: #1e9e6ae8;
+}
