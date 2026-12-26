@@ -2,6 +2,26 @@ import './style.css';
 import { Game } from './game/Game';
 import { SceneManager } from './game/scene/SceneManager';
 import { GameUI } from './ui/ui';
+import { FieldMode } from './game/field/FieldMode';
+
+// 기본은 1인칭 필드 모드. 예전 타이쿤 화면은 주소 끝에 ?mode=tycoon
+if (new URLSearchParams(location.search).get('mode') !== 'tycoon') {
+  document.body.classList.add('field-mode');
+  const host = document.createElement('div');
+  host.id = 'field-host';
+  document.body.appendChild(host);
+  const field = new FieldMode(host);
+  if (import.meta.env.DEV) Object.assign(window, { __field: field });
+  let prev = performance.now();
+  const loop = (now: number): void => {
+    field.update(Math.min(0.05, (now - prev) / 1000));
+    prev = now;
+    requestAnimationFrame(loop);
+  };
+  requestAnimationFrame(loop);
+} else startTycoon();
+
+function startTycoon(): void {
 
 function el(id: string): HTMLElement {
   const node = document.getElementById(id);
@@ -45,3 +65,4 @@ function frame(now: number): void {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+}

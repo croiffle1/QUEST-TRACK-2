@@ -189,3 +189,99 @@ export interface GameState {
   stats: GameStats;
   log: string[];
 }
+
+// ── 1인칭 필드 모드 (눈 굴리기 · 튜토리얼 · 추위) ──────────
+/** 눈 단계. 1단계만 플레이 가능, 2·3단계는 해금 구조만 정의 */
+export type FieldTierId = 'normal' | 'firstSnow' | 'eternal';
+
+export interface FieldTierSpec {
+  id: FieldTierId;
+  stage: 1 | 2 | 3;
+  name: string;
+  /** 눈사람 기본가 (원) */
+  basePrice: number;
+  /** 모양 비율로 받는 최대 배수 */
+  maxRatio: number;
+  /** 해금에 필요한 돈 (0 = 처음부터) */
+  unlockCost: number;
+  /** 이 단계에서 쓸 수 있는 기능 */
+  features: FieldFeature[];
+}
+
+export type FieldFeature = 'roll' | 'stack' | 'coalEyes' | 'sell' | 'cold' | 'parts' | 'heaterMelt' | 'cart' | 'automation';
+
+export interface FieldTierProgress {
+  current: FieldTierId;
+  unlocked: Record<FieldTierId, boolean>;
+}
+
+/** 추위 · 동상 */
+export interface ColdState {
+  /** 실전에서 완성된 눈사람을 처음 들 때 켜짐 */
+  unlocked: boolean;
+  /** 0~100 (%) */
+  value: number;
+  frostbite: boolean;
+  /** 연출 중에는 값이 움직이지 않음 (공방에 들어갈 때까지 유지) */
+  hold: boolean;
+}
+
+/** 튜토리얼 단계 (t = 첫 판매 튜토리얼, p = 실전) */
+export type TutorialStep =
+  | 'walk'
+  | 'opening'
+  | 'tBaseMake'
+  | 'tBaseRoll'
+  | 'tTopMake'
+  | 'tTopRoll'
+  | 'tStack'
+  | 'tCarryIn'
+  | 'tEyes'
+  | 'tSell'
+  | 'pBase'
+  | 'pTop'
+  | 'pStack'
+  | 'pColdIntro'
+  | 'pColdEnter'
+  | 'free';
+
+export type BaseJudgement = 'small' | 'big' | 'ok';
+
+export interface TutorialState {
+  step: TutorialStep;
+  /** 부수기 안내를 이미 했는지 (최초 1회) */
+  breakHintShown: boolean;
+  /** 밑동 평가 뒤 부술지 / 이어 갈지 기다리는 중 */
+  awaitingBreakChoice: boolean;
+  /** 윗공 완성 안내(7번)를 했는지 */
+  topHintShown: boolean;
+}
+
+/** 필드에 놓인 눈덩이 · 눈사람 */
+export interface FieldBall {
+  id: number;
+  /** 아래 → 위 반지름. 1개 = 눈덩이, 2개 = 눈사람 */
+  radii: number[];
+  x: number;
+  z: number;
+  /** 바라보는 방향 (라디안, 앞 = +z 를 y 축으로 돌린 값) */
+  rot: number;
+  /** 붙은 연탄 눈 개수 (0~2) */
+  eyes: number;
+  /** 밖에 방치된 시간 (초). IDLE_LIMIT 를 넘으면 사라짐 */
+  idle: number;
+  /** 튜토리얼 중 만든 것은 사라지지 않음 */
+  keep: boolean;
+}
+
+export interface FieldState {
+  money: number;
+  sold: number;
+  tier: FieldTierProgress;
+  cold: ColdState;
+  tutorial: TutorialState;
+  balls: FieldBall[];
+  /** 실전 밑동으로 평가한 눈덩이 id */
+  baseId: number | null;
+  nextId: number;
+}
