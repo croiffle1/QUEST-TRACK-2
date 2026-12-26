@@ -73,7 +73,7 @@ test('튜토리얼: 오프닝 → 첫 판매 → 실전', () => {
     { type: 'arriveDoor' }, { type: 'linesDone' }, { type: 'ballCreated' }, { type: 'autoStop' },
     { type: 'ballCreated' }, { type: 'autoStop' }, { type: 'stacked' }, { type: 'snowmanInside' }, { type: 'eyesDone' }, { type: 'sold' });
   assert.equal(r.state.step, 'pBase');
-  assert.deepEqual(r.lines, ['opening1', 'opening2', 'make', 'roll', 'baseDone', 'stack', 'carryIn', 'eyes', 'practice']);
+  assert.deepEqual(r.lines, ['opening1', 'opening2', 'make', 'roll', 'baseDone', 'lift', 'stack', 'carryIn', 'liftMan', 'eyes', 'practice']);
   assert.equal(autoStopRadius('tBaseRoll'), TUNE.tutBaseR);
   assert.equal(canMakeBall('opening'), false);
 });

@@ -140,8 +140,10 @@ export const LINES = {
   make: '눈밭에 가서 좌클릭을 꾹 눌러 주변 눈을 모아 눈덩이를 만들어.',
   roll: '그대로 눈 위에서 눈덩이를 밀고 다니면 지나간 자리의 눈이 모이면서 커질거다.',
   baseDone: '좋아, 딱 그 정도면 돼. 그 자리에 그대로 두고 이젠 똑같은 방법으로 윗공을 만들어보자고.',
+  lift: '다 만든 눈덩이는 우클릭을 한 번 눌러 들어 올려. 다시 우클릭하면 그 자리에 내려놓는다.',
   stack: '눈덩이를 들고 있을 때 좌클릭을 누르면 들고있는 눈이 밑동 위에 턱 올라갈 거야.',
   carryIn: '이제 눈사람을 통째로 들어서 공방 안으로 가져와.',
+  liftMan: '눈사람도 똑같이 우클릭으로 들면 돼.',
   eyes: '공방에 들어왔으면 대충 연탄눈이라도 붙여 봐. 눈만 달아도 훨씬 비싸게 팔 수 있거든.',
   practice: '좋아. 그럼 너가 직접 눈사람을 만들어보라고. 안에서 내가 어느정도 지켜봐주고 있으마.',
   small: '그렇게 쪼그만 걸 밑동이라고 하면 바람 한 번에 날아가.',
@@ -207,10 +209,10 @@ export function tutorialStep(s: TutorialState, e: TutorialEvent): TutorialResult
       if (e.type === 'ballCreated') return go('tTopRoll');
       break;
     case 'tTopRoll':
-      if (e.type === 'autoStop') return go('tStack', 'stack');
+      if (e.type === 'autoStop') return go('tStack', 'lift', 'stack');
       break;
     case 'tStack':
-      if (e.type === 'stacked') return go('tCarryIn', 'carryIn');
+      if (e.type === 'stacked') return go('tCarryIn', 'carryIn', 'liftMan');
       break;
     case 'tCarryIn':
       if (e.type === 'snowmanInside') return go('tEyes', 'eyes');
