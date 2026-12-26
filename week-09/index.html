@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>week-09 · 친구와 함께하는 게임</title>
+<style>
+  :root {
+    --bg: #fbf4e6; --card: #fffdf7; --text: #1b2a4e; --muted: #4a5878; --line: #eadfca;
+    --coral: #ff7a5c; --coral-deep: #d9583c; --soft: #fbeedb; --soft-deep: #e2cda8;
+    --on: #2f7d4a; --err: #b3261e;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font-family: system-ui, "Malgun Gothic", sans-serif; }
+  main { max-width: 520px; margin: 0 auto; padding: 24px 16px 48px; }
+  h1 { font-size: 1.4rem; margin: 0 0 4px; }
+  .sub { color: var(--muted); margin: 0 0 20px; }
+  .card { background: var(--card); border: 2px solid var(--line); border-radius: 16px; padding: 18px; margin-bottom: 16px; }
+  label { display: block; font-weight: 700; margin-bottom: 6px; }
+  input { width: 100%; font-size: 1.05rem; padding: 10px 12px; border: 2px solid var(--line); border-radius: 10px; background: #fff; color: var(--text); }
+  input:focus { outline: 3px solid var(--coral); outline-offset: 1px; }
+  .row { display: flex; gap: 8px; margin-top: 10px; }
+  .row input { flex: 1; text-transform: uppercase; letter-spacing: 0.2em; }
+  button { font: inherit; font-weight: 700; border: 0; border-radius: 12px; padding: 10px 16px; cursor: pointer;
+           background: var(--coral); color: #fff; box-shadow: 0 4px 0 var(--coral-deep); transform: translateY(0); }
+  button:active:not(:disabled) { transform: translateY(4px); box-shadow: 0 0 0 var(--coral-deep); }
+  button.soft { background: var(--soft); color: var(--text); box-shadow: 0 4px 0 var(--soft-deep); }
+  button.soft:active:not(:disabled) { box-shadow: 0 0 0 var(--soft-deep); }
+  button:disabled { opacity: 0.5; cursor: default; }
+  .or { text-align: center; color: var(--muted); margin: 14px 0; }
+  #error { display: none; background: #fde8e6; color: var(--err); border-radius: 10px; padding: 10px 12px; margin-bottom: 16px; }
+  #status { font-size: 0.9rem; color: var(--muted); margin-bottom: 12px; }
+  #status.off { color: var(--err); }
+  .code { font-size: 1.6rem; font-weight: 800; letter-spacing: 0.25em; }
+  .count { font-size: clamp(5rem, 28vw, 9rem); font-weight: 900; text-align: center; line-height: 1; margin: 8px 0 20px; font-variant-numeric: tabular-nums; }
+  #plus { display: block; width: 100%; font-size: 1.8rem; padding: 16px; }
+  ul { list-style: none; padding: 0; margin: 0; }
+  li { display: flex; align-items: center; gap: 8px; padding: 6px 0; }
+  .dot { width: 10px; height: 10px; border-radius: 50%; background: #c9c2b4; flex: none; }
+  .dot.on { background: var(--on); }
+  .who-state { margin-left: auto; font-size: 0.9rem; color: var(--muted); }
+  .who-state.on { color: var(--on); }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+  <h1>친구와 함께하는 게임</h1>
+  <p class="sub">방 코드로 만나서 함께 숫자를 올려요.</p>
+  <div id="status">연결하는 중…</div>
+  <div id="error" role="alert"></div>
+
+  <!-- ① 방 만들기 · ② 방 들어가기 -->
+  <section id="enter" class="card">
+    <label for="name">별명 (1~10글자)</label>
+    <input id="name" maxlength="10" autocomplete="off">
+    <div class="row">
+      <button id="create" disabled>방 만들기</button>
+    </div>
+    <div class="or">또는</div>
+    <label for="code">방 코드</label>
+    <div class="row">
+      <input id="code" maxlength="4" autocomplete="off" placeholder="ABCD">
+      <button id="join" class="soft" disabled>들어가기</button>
+    </div>
+  </section>
+
+  <!-- 방 안 -->
+  <section id="room" hidden>
+    <div class="card">
+      <div>방 코드 <span id="roomCode" class="code"></span></div>
+      <div class="sub" style="margin:4px 0 0">친구에게 이 코드를 알려 주세요.</div>
+    </div>
+    <div class="card">
+      <div id="count" class="count" aria-live="polite">…</div>
+      <button id="plus">+1</button>
+    </div>
+    <!-- ③ 접속 중 표시 -->
+    <div class="card">
+      <label>방 사람들</label>
+      <ul id="people"></ul>
+    </div>
+  </section>
+</main>
+
+<script type="module">
+import * as game from "./game.js?v=1";
+
+const $ = (id) => document.getElementById(id);
+const store = {
+  get(k) { try { return localStorage.getItem(k); } catch { return null; } },
+  set(k, v) { try { localStorage.setItem(k, v); } catch { /* 저장 못 해도 괜찮다 */ } },
+};
+$("name").value = store.get("qt09-name") || "";
+
+function showError(e) {
+  const box = $("error");
+  if (!e) { box.style.display = "none"; return; }
+  box.textContent = game.explainError(e);
+  box.style.display = "block";
+}
+
+let busy = false;
+function setBusy(b) {
+  busy = b;
+  $("create").disabled = b;
+  $("join").disabled = b;
+}
+
+const handlers = {
+  onCount(n) { $("count").textContent = n.toLocaleString("ko-KR"); },
+  onPeople(list) {
+    const ul = $("people");
+    ul.replaceChildren(...list.map((p) => {
+      const li = document.createElement("li");
+      const dot = document.createElement("span");
+      dot.className = "dot" + (p.online ? " on" : "");
+      const nm = document.createElement("span");
+      nm.textContent = p.name + (p.isMe ? " (나)" : "");
+      const st = document.createElement("span");
+      st.className = "who-state" + (p.online ? " on" : "");
+      st.textContent = p.online ? "접속 중" : "나감";
+      li.append(dot, nm, st);
+      return li;
+    }));
+  },
+  onError: showError,
+};
+
+async function enter(code) {
+  if (busy) return;
+  setBusy(true);
+  showError(null);
+  try {
+    const name = $("name").value;
+    const r = await game.joinRoom(code, name, handlers);
+    store.set("qt09-name", r.name);
+    history.replaceState(null, "", "#" + r.code);
+    $("roomCode").textContent = r.code;
+    $("count").textContent = "…";
+    $("enter").hidden = true;
+    $("room").hidden = false;
+  } catch (e) {
+    showError(e);
+  } finally {
+    setBusy(false);
+  }
+}
+
+$("create").addEventListener("click", async () => {
+  if (busy) return;
+  setBusy(true);
+  showError(null);
+  let code;
+  try { code = await game.createRoom($("name").value); }
+  catch (e) { showError(e); }
+  setBusy(false);
+  if (code) enter(code);
+});
+$("join").addEventListener("click", () => enter($("code").value));
+$("code").addEventListener("keydown", (e) => { if (e.key === "Enter") enter($("code").value); });
+$("code").addEventListener("input", (e) => { e.target.value = e.target.value.toUpperCase(); });
+
+// [+1]: 숫자는 서버가 받아 준 값이 돌아올 때만 바뀐다 (여기서 직접 바꾸지 않는다)
+$("plus").addEventListener("click", () => {
+  game.addOne().catch(showError);
+});
+
+game.start((on) => {
+  $("status").textContent = on ? "서버와 연결됨" : "서버와 연결이 끊겼어요. 다시 이어지기를 기다리는 중…";
+  $("status").className = on ? "" : "off";
+}).then(() => {
+  setBusy(false);
+  // 주소에 #방코드 가 있고 별명을 기억하면 그 방으로 다시 들어간다
+  const hashCode = location.hash.slice(1).toUpperCase();
+  if (game.CODE_RE.test(hashCode)) {
+    $("code").value = hashCode;
+    if ($("name").value.trim()) enter(hashCode);
+  }
+}).catch(showError);
+</script>
+</body>
+</html>
