@@ -12,6 +12,7 @@
 //                          게임 중에 친구가 나가면 phase = "pause", pausedAt(멈춘 시각), waitUntil(20초 뒤), gone(나간 자리)
 //                          20초 안에 돌아오면 멈춘 만큼 startAt · endAt 을 뒤로 밀고 이어서 한다.
 //                          안 돌아오면 phase = "end", winner = 남은 사람, forfeit = 나간 자리
+//                          endedAt = 끝난 시각(서버 시계). 색종이가 두 화면에서 같은 때에 날리게 쓴다
 //     pos/p1, pos/p2       두 사람(또는 AI)의 자리 { x, y, r: 몇 번째 판, s: 이 시각까지 기절 }
 //
 // "화면에는 서버가 받아 준 값만 보인다"
@@ -238,6 +239,7 @@ function cleanGame(v) {
     scores: { p1: int(v.scores?.p1), p2: int(v.scores?.p2) },
     winner: ["p1", "p2", "draw"].includes(v.winner) ? v.winner : null,
     again: { p1: v.again?.p1 === true, p2: v.again?.p2 === true },
+    endedAt: int(v.endedAt),
     pausedAt: int(v.pausedAt),
     waitUntil: int(v.waitUntil),
     gone: SEATS.includes(v.gone) ? v.gone : null,
@@ -276,6 +278,7 @@ function emit(r) {
   r.h.onGame({
     phase: g.phase, round: g.round, startAt: g.startAt, endAt: g.endAt,
     star: g.star, winner: g.winner, last: g.last, board: r.board,
+    seed: g.seed, endedAt: g.endedAt,
     pausedAt: g.pausedAt, waitUntil: g.waitUntil, gone: g.gone, forfeit: g.forfeit,
     me: mySeat(r),
     players: Object.fromEntries(SEATS.map((s) => [s, g.seats[s] ? {
@@ -303,7 +306,7 @@ function newRound(g, now) {
   g.startAt = now + B.COUNTDOWN_MS; g.endAt = g.startAt + B.ROUND_MS;
   g.star = { ...star, v: 1, n: 1 };
   g.scores = { p1: 0, p2: 0 }; g.winner = null; g.again = { p1: false, p2: false }; g.last = null;
-  clearPause(g); g.forfeit = null;
+  clearPause(g); g.forfeit = null; g.endedAt = null;
   return g;
 }
 
@@ -464,7 +467,7 @@ function tick(r) {
     const round = g.round;
     gameTx(r, (cur) => {
       if (cur.phase !== "play" || cur.round !== round || serverNow() < cur.endAt) return;
-      cur.phase = "end";
+      cur.phase = "end"; cur.endedAt = serverNow();
       cur.winner = cur.scores.p1 === cur.scores.p2 ? "draw" : cur.scores.p1 > cur.scores.p2 ? "p1" : "p2";
       cur.again = { p1: false, p2: false };
       return cur;
@@ -506,7 +509,7 @@ function watchGone(r, now) {
     const left = SEATS.filter((s) => !gone(s));
     gameTx(r, (cur) => {
       if (cur.phase !== "pause" || cur.round !== round || serverNow() < cur.waitUntil) return;
-      cur.phase = "end";
+      cur.phase = "end"; cur.endedAt = serverNow();
       cur.forfeit = cur.gone;
       cur.winner = left.length === 1 ? left[0] : "draw";
       cur.again = { p1: false, p2: false };

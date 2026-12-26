@@ -50,6 +50,7 @@
   #banner { position: absolute; left: 50%; top: 10px; transform: translateX(-50%); background: var(--text); color: #fff;
             padding: 6px 14px; border-radius: 999px; font-weight: 700; pointer-events: none; opacity: 0; transition: opacity .2s; white-space: nowrap; }
   #banner.show { opacity: 1; }
+  #fx { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 2; border-radius: 12px; }
   .help { color: var(--muted); font-size: 0.9rem; margin-top: 10px; }
   .pad { display: none; grid-template-columns: repeat(3, 56px); gap: 6px; justify-content: center; margin-top: 12px; }
   .pad button { padding: 12px 0; font-size: 1.2rem; }
@@ -101,6 +102,7 @@
       <div class="stage">
         <canvas id="cv" width="600" height="440" aria-label="별 모으기 판"></canvas>
         <div id="banner"></div>
+        <canvas id="fx" width="600" height="440" aria-hidden="true"></canvas>
         <div id="overlay" class="overlay">
           <div id="ovBig" class="big">불러오는 중…</div>
           <div id="ovMsg" class="msg"></div>
@@ -128,7 +130,7 @@
 </main>
 
 <script type="module">
-import * as game from "./game.js?v=3";
+import * as game from "./game.js?v=4";
 import * as B from "./board.js?v=1";
 
 const $ = (id) => document.getElementById(id);
@@ -249,7 +251,8 @@ let lastElapsedMark = -1;
 
 function draw() {
   requestAnimationFrame(draw);
-  if (!view || $("room").hidden) return;
+  if (!view || $("room").hidden) { fctx.clearRect(0, 0, fx.width, fx.height); return; }
+  drawConfetti();
   const v = view, b = v.board, real = game.serverNow();
   const now = v.phase === "pause" ? v.pausedAt : real; // 멈춘 동안은 시간이 흐르지 않는다
   const elapsed = now - v.startAt;
@@ -327,6 +330,74 @@ function draw() {
     ctx.fillText(p.name, cx, p.pos.y === 0 ? cy + 26 : cy - 24);
   }
 }
+// ── 이기면 색종이 ──
+// 모양은 서버 값(판 seed · 판 번호)으로 정하고, 시간은 서버가 정한 끝난 시각(endedAt)부터 잰다.
+// 그래서 두 화면(구경하는 화면도)에서 같은 색종이가 같은 때에 같은 자리로 날린다.
+const fx = $("fx"), fctx = fx.getContext("2d");
+const FX_MS = 5000;
+let pieces = null, piecesKey = "";
+function makePieces(v) {
+  const rand = B.rng((v.seed ^ (v.round * 2654435761)) >>> 0);
+  const win = { p1: "#ff7a5c", p2: "#3b7bd8" }[v.winner];
+  const palette = [win, win, win, "#ffc53d", "#ffe08a", "#2fbf71", "#b38cff", "#ffffff"];
+  const out = [];
+  for (let i = 0; i < 160; i++) {
+    const burst = i < 80; // 앞 80개는 양쪽 아래에서 터지고, 나머지는 위에서 비처럼
+    const left = i % 2 === 0;
+    const ang = 0.25 + rand() * 0.55; // 똑바로 위에서 안쪽으로 기운 각도
+    const speed = 520 + rand() * 380;
+    out.push({
+      burst,
+      x0: burst ? (left ? -10 : fx.width + 10) : rand() * fx.width,
+      y0: burst ? fx.height + 10 : -20 - rand() * 120,
+      vx: burst ? Math.sin(ang) * speed * (left ? 1 : -1) : (rand() - 0.5) * 60,
+      vy: burst ? -Math.cos(ang) * speed : 90 + rand() * 110,
+      delay: burst ? rand() * 0.25 + (i % 4 < 2 ? 0 : 0.6) : 0.3 + rand() * 1.6,
+      w: 6 + rand() * 6, h: 4 + rand() * 6,
+      color: palette[Math.floor(rand() * palette.length)],
+      spin: (rand() - 0.5) * 12, rot0: rand() * Math.PI * 2,
+      sway: 10 + rand() * 25, swayF: 2 + rand() * 3, swayP: rand() * Math.PI * 2,
+      round: rand() < 0.25,
+    });
+  }
+  return out;
+}
+function drawConfetti() {
+  const v = view;
+  fctx.clearRect(0, 0, fx.width, fx.height);
+  if (!v || v.phase !== "end" || !v.endedAt || !v.seed || (v.winner !== "p1" && v.winner !== "p2")) return;
+  const t0 = (game.serverNow() - v.endedAt) / 1000;
+  if (t0 < 0 || t0 * 1000 > FX_MS + 2500) return;
+  const key = `${v.round}:${v.seed}:${v.winner}`;
+  if (key !== piecesKey) { piecesKey = key; pieces = makePieces(v); }
+  const G = 420; // 떨어지는 힘
+  for (const p of pieces) {
+    const t = t0 - p.delay;
+    if (t < 0) continue;
+    let x, y;
+    if (p.burst) {
+      // 처음엔 힘차게 솟고, 공기에 막혀 느려졌다가 흔들리며 떨어진다
+      const k = 2.2, e = (1 - Math.exp(-k * t)) / k;
+      x = p.x0 + p.vx * e + Math.sin(t * p.swayF + p.swayP) * p.sway * Math.min(1, t);
+      y = p.y0 + p.vy * e + 0.5 * G * 0.35 * t * t;
+    } else {
+      x = p.x0 + p.vx * t + Math.sin(t * p.swayF + p.swayP) * p.sway;
+      y = p.y0 + p.vy * t + 0.5 * 40 * t * t;
+    }
+    if (y > fx.height + 30 || x < -40 || x > fx.width + 40) continue;
+    const fade = Math.min(1, Math.max(0, (FX_MS / 1000 + 2 - t0) / 1.2));
+    fctx.globalAlpha = fade;
+    fctx.save();
+    fctx.translate(x, y);
+    fctx.rotate(p.rot0 + p.spin * t);
+    fctx.fillStyle = p.color;
+    if (p.round) { fctx.beginPath(); fctx.arc(0, 0, p.w / 2.4, 0, Math.PI * 2); fctx.fill(); }
+    else fctx.fillRect(-p.w / 2, -p.h / 2 * Math.abs(Math.cos(t * p.swayF * 2)), p.w, p.h * Math.abs(Math.cos(t * p.swayF * 2)) + 1);
+    fctx.restore();
+  }
+  fctx.globalAlpha = 1;
+}
+
 function roundRect(x, y, w, h, r) { ctx.beginPath(); ctx.roundRect(x, y, w, h, r); ctx.fill(); }
 requestAnimationFrame(draw);
 
