@@ -107,6 +107,13 @@ export class FieldHud {
   }
 
   setCold(unlocked: boolean, value: number, frost: boolean, vignette: number): void {
+    if (unlocked && this.cold.hidden) {
+      // 처음 나타날 때 노랗게 반짝여서 눈에 띄게
+      this.cold.classList.remove('flash');
+      void this.cold.offsetWidth;
+      this.cold.classList.add('flash');
+      setTimeout(() => this.cold.classList.remove('flash'), 2200);
+    }
     this.cold.hidden = !unlocked;
     this.vignette.style.opacity = String(vignette);
     this.vignette.classList.toggle('frost', frost);

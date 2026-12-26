@@ -239,6 +239,7 @@ export type TutorialStep =
   | 'tEyes'
   | 'tSell'
   | 'pBase'
+  | 'pRedo'
   | 'pTop'
   | 'pStack'
   | 'pColdIntro'
@@ -284,4 +285,9 @@ export interface FieldState {
   /** 실전 밑동으로 평가한 눈덩이 id */
   baseId: number | null;
   nextId: number;
+  /** 부속품 붙일 자리(점선) 안내를 이미 본 부속품. 처음 한 번만 보여 주고, 그 뒤로는 노인에게 물어보면 다시 보여 준다 */
+  guideSeen: Partial<Record<PartGuideId, boolean>>;
 }
+
+/** 붙일 자리 안내가 있는 부속품 (새 부속품이 해금되면 여기에 더한다) */
+export type PartGuideId = 'coalEyes';

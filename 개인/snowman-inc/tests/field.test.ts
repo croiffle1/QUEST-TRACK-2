@@ -38,10 +38,14 @@ test('눈덩이: 깎은 만큼 커지고 최대 크기에서 멈춤', () => {
   assert.equal(grow(0.84, 1000), TUNE.maxRadius);
 });
 
-test('밑동 평가: 작음 / 큼 / 적정', () => {
+test('밑동 평가: 지름 100cm 에서 2cm 이상 벗어나면 작음 / 큼', () => {
+  assert.equal(judgeBase(0.5), 'ok');      // 100cm
+  assert.equal(judgeBase(0.495), 'ok');    // 99cm
+  assert.equal(judgeBase(0.505), 'ok');    // 101cm
+  assert.equal(judgeBase(0.49), 'small');  // 98cm
+  assert.equal(judgeBase(0.51), 'big');    // 102cm
   assert.equal(judgeBase(0.3), 'small');
   assert.equal(judgeBase(0.8), 'big');
-  assert.equal(judgeBase(0.55), 'ok');
 });
 
 test('추위: 잠겨 있으면 그대로, 밖에선 오르고 안에선 내려감, 100% 면 동상', () => {
@@ -73,19 +77,25 @@ test('튜토리얼: 오프닝 → 첫 판매 → 실전', () => {
     { type: 'arriveDoor' }, { type: 'linesDone' }, { type: 'ballCreated' }, { type: 'autoStop' },
     { type: 'ballCreated' }, { type: 'autoStop' }, { type: 'stacked' }, { type: 'snowmanInside' }, { type: 'eyesDone' }, { type: 'sold' });
   assert.equal(r.state.step, 'pBase');
-  assert.deepEqual(r.lines, ['opening1', 'opening2', 'make', 'roll', 'baseDone', 'lift', 'stack', 'carryIn', 'liftMan', 'eyes', 'practice']);
+  assert.deepEqual(r.lines, ['opening1', 'opening2', 'make', 'roll', 'baseDone', 'lift', 'stack', 'carryIn', 'liftMan', 'eyes', 'eyesGuide', 'practice']);
   assert.equal(autoStopRadius('tBaseRoll'), TUNE.tutBaseR);
   assert.equal(canMakeBall('opening'), false);
 });
 
-test('실전: 밑동 평가 · 부수기 안내(1회) · 깨면 다시 평가 · 안 깨면 이어서', () => {
+test('실전: 평가 먼저 · 벗어나면 부수고 다시 · 딱 맞으면 부수는 법 + 안 부숴도 됨 + 윗공', () => {
   const p = { ...createFieldState().tutorial, step: 'pBase' as const };
   const a = run(p, { type: 'baseDropped', judgement: 'small' });
-  assert.deepEqual(a.lines, ['small', 'breakHint']);
-  const b = run(a.state, { type: 'ballBroken', wasBase: true }, { type: 'baseDropped', judgement: 'ok' });
-  assert.deepEqual(b.lines, ['broke', 'ok'], '부수기 안내는 처음 한 번만');
+  assert.deepEqual(a.lines, ['small', 'mustBreak', 'breakHint']);
+  assert.equal(a.state.step, 'pRedo');
+  const nag = run(a.state, { type: 'ballCreated' }, { type: 'ballCreated' });
+  assert.deepEqual(nag.lines, ['nagBreak'], '안 부수고 새로 만들면 한 번 재촉');
+  const big = run(a.state, { type: 'ballBroken', wasBase: true }, { type: 'baseDropped', judgement: 'big' });
+  assert.deepEqual(big.lines, ['broke', 'big', 'mustBreak'], '부수는 법은 이미 알려 줬으면 생략');
+  const b = run(big.state, { type: 'ballBroken', wasBase: true }, { type: 'baseDropped', judgement: 'ok' });
+  assert.deepEqual(b.lines, ['broke', 'ok', 'breakHint', 'noNeed', 'okTop'], '딱 맞으면 부수는 법과 안 부숴도 된다는 말');
+  assert.equal(b.state.step, 'pTop');
   const c = run(b.state, { type: 'ballCreated' }, { type: 'topReady' }, { type: 'stacked' });
-  assert.deepEqual(c.lines, ['kept', 'topDone']);
+  assert.deepEqual(c.lines, ['topDone']);
   assert.equal(c.state.step, 'pStack');
   const lift = tutorialStep(c.state, { type: 'snowmanLifted' });
   assert.equal(lift.unlockCold, true);

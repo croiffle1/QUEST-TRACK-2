@@ -83,19 +83,20 @@ export class Arms {
   /** 한 손 내밀어 붙이는 동작을 잠깐 보여 줌 */
   punchAttach(): void { this.attachTimer = 0.35; }
 
-  update(dt: number, base: ArmPose, moving: number, shiver: number): void {
+  /** lower: 0~1, 시점 고정 중 들고 있던 것과 함께 팔을 화면 아래로 내림 */
+  update(dt: number, base: ArmPose, moving: number, shiver: number, lower = 0): void {
     this.t += dt;
     if (this.attachTimer > 0) this.attachTimer -= dt;
     this.pose = this.attachTimer > 0 ? 'attach' : base;
     const k = 1 - Math.exp(-dt * 12);
     const bob = Math.sin(this.t * 9) * 0.018 * moving + Math.sin(this.t * 1.6) * 0.006;
     const shake = shiver > 0 ? Math.sin(this.t * 60) * 0.004 * shiver : 0;
-    this.apply(POSES[this.pose], k, bob, shake);
+    this.apply(POSES[this.pose], k, bob, shake, lower * 0.75);
   }
 
-  private apply(p: { right: PoseDef; left: PoseDef }, k: number, bob: number, shake: number): void {
+  private apply(p: { right: PoseDef; left: PoseDef }, k: number, bob: number, shake: number, drop = 0): void {
     const set = (arm: THREE.Group, d: PoseDef, side: 1 | -1, phase: number) => {
-      const tx = d.pos[0] * side + shake, ty = d.pos[1] + bob * phase, tz = d.pos[2];
+      const tx = d.pos[0] * side + shake, ty = d.pos[1] + bob * phase - drop, tz = d.pos[2];
       arm.position.x += (tx - arm.position.x) * k;
       arm.position.y += (ty - arm.position.y) * k;
       arm.position.z += (tz - arm.position.z) * k;

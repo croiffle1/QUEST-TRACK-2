@@ -19,6 +19,14 @@ import {
 import { Arms, type ArmPose } from './arms';
 import { FieldHud } from './hud';
 
+// 한/영 상태와 상관없이 키를 알아본다: code 가 있으면 그것을, 없으면 keyCode · 한글 자모로 바꿔 본다
+const KEYCODE_MAP: Record<number, string> = { 87: 'KeyW', 65: 'KeyA', 83: 'KeyS', 68: 'KeyD', 70: 'KeyF', 69: 'KeyE', 32: 'Space' };
+const HANGUL_MAP: Record<string, string> = { 'ㅈ': 'KeyW', 'ㅉ': 'KeyW', 'ㅁ': 'KeyA', 'ㄴ': 'KeyS', 'ㅇ': 'KeyD', 'ㄹ': 'KeyF', 'ㄷ': 'KeyE', 'ㄸ': 'KeyE' };
+function keyOf(e: KeyboardEvent): string {
+  if (e.code && e.code !== 'Unidentified') return e.code;
+  return HANGUL_MAP[e.key] ?? KEYCODE_MAP[e.keyCode] ?? e.code;
+}
+
 type Hand =
   | { kind: 'none' }
   | { kind: 'roll'; r: number; mesh: THREE.Group }
@@ -112,6 +120,10 @@ export class FieldMode {
 
   // 대사 · 연출
   private lockLook: THREE.Vector3 | null = null;
+  /** 시점 고정 중 들고 있던 것을 내리는 정도 (0 = 가슴 높이, 1 = 화면 밖 아래) */
+  private lowerT = 0;
+  /** 노인에게 물었을 때 붙일 자리 점선을 다시 보여 주는 끝 시각 */
+  private guideUntil = 0;
   private sellTimer = 0;
   private time = 0;
 
@@ -172,11 +184,16 @@ export class FieldMode {
     document.addEventListener('contextmenu', (e) => e.preventDefault());
     document.addEventListener('keydown', (e) => {
       if (!this.locked) return;
-      this.keys.add(e.code);
-      if (e.code === 'Space') { e.preventDefault(); this.jump(); }
-      if (e.code === 'KeyF') this.sellWithoutEyes();
+      const code = keyOf(e);
+      if (['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyE', 'KeyF', 'Space'].includes(code)) e.preventDefault(); // 한글 입력으로 새지 않게
+      if (e.repeat) { this.keys.add(code); return; }
+      this.keys.add(code);
+      if (code === 'Space') this.jump();
+      if (code === 'KeyF') this.sellWithoutEyes();
+      if (code === 'KeyE') this.askElder();
     });
-    document.addEventListener('keyup', (e) => this.keys.delete(e.code));
+    document.addEventListener('keyup', (e) => { this.keys.delete(keyOf(e)); this.keys.delete(e.code); });
+    window.addEventListener('blur', () => this.keys.clear());
   }
 
   private resize(host: HTMLElement): void {
@@ -196,8 +213,8 @@ export class FieldMode {
     this.state.tutorial = r.state;
     if (r.unlockCold) this.state.cold = { unlocked: true, value: TUNE.coldStart, frostbite: false, hold: true };
     for (const id of r.lines) this.hud.queueLine('노인', LINES[id as LineId]);
-    // 시점 고정: 오프닝은 노인을, 추위 공개는 공방 문을 바라봄 (대사가 끝나면 풀림)
-    if (r.lock) this.lockLook = before === 'walk' ? this.elder.position.clone().setY(1.6) : DOOR.clone().setY(1.6);
+    // 시점 고정: 오프닝 · 추위 공개 모두 노인을 바라봄 (대사가 끝나면 풀림)
+    if (r.lock) this.lockLook = this.elder.position.clone().setY(1.6);
     if (before !== r.state.step) this.onStepChanged(r.state.step);
   }
 
@@ -213,6 +230,7 @@ export class FieldMode {
       tEyes: '좌클릭: 점선 자리에 연탄 눈 붙이기',
       tSell: '눈사람을 판매대(파란 깔개) 위에 내려놓기',
       pBase: '밑동 만들기 → 우클릭으로 들고, 한 번 더 우클릭으로 내려놓기',
+      pRedo: '밑동 위로 올라가 스페이스바로 밟아 부수기',
       pTop: '윗공 만들기',
       pStack: '윗공을 들고 밑동 가까이에서 좌클릭',
       pColdIntro: '',
@@ -345,7 +363,20 @@ export class FieldMode {
     this.arms.punchAttach();
     this.refreshEyes(t);
     this.sfx.play('click');
-    if (t.eyes >= 2) this.emit({ type: 'eyesDone' });
+    if (t.eyes >= 2) { this.state.guideSeen.coalEyes = true; this.emit({ type: 'eyesDone' }); }
+  }
+
+  private nearElder(): boolean {
+    return Math.hypot(this.elder.position.x - this.pos.x, this.elder.position.z - this.pos.z) < 3.2;
+  }
+
+  /** E: 노인에게 묻기 — 해금된 부속품을 어디에 붙이는지 알려 주고, 점선 자리를 잠깐 다시 보여 줌 */
+  private askElder(): void {
+    if (this.lockLook || inTutorial(this.step) || !this.nearElder()) return;
+    if (!featureLocked(this.state, 'coalEyes') && this.state.guideSeen.coalEyes) {
+      this.hud.queueLine('노인', LINES.askEyes);
+      this.guideUntil = this.time + TUNE.guideShowSec;
+    }
   }
 
   private sellWithoutEyes(): void {
@@ -546,7 +577,7 @@ export class FieldMode {
         if (stop !== null && h.r >= stop) h.r = stop;
         if (h.r !== before) this.rebuildRoll(h);
         if (stop !== null && h.r >= stop) { this.placeRolled(); this.emit({ type: 'autoStop' }); return; }
-        if (this.step === 'pTop' && h.r >= TUNE.topReadyR && this.state.baseId !== null) this.emit({ type: 'topReady' });
+        if ((this.step === 'pTop' || this.step === 'pRedo') && h.r >= TUNE.topReadyR && this.state.baseId !== null) this.emit({ type: 'topReady' });
         if (got > 0 && Math.random() < 0.3) this.bursts.burst(new THREE.Vector3(nx, 0.05, nz), { count: 3, color: 0xffffff, speed: 0.6, up: 0.6 });
       }
     }
@@ -554,7 +585,11 @@ export class FieldMode {
       // 가슴 높이로 받쳐 듦
       const b = this.hand.ball;
       const dist = b.radii[0] + 0.5;
-      this.hand.mesh.position.set(this.pos.x + f.x * dist, this.feetY + 0.55, this.pos.z + f.z * dist);
+      // 시점 고정 중에는 화면을 가리지 않게 천천히 내렸다가, 끝나면 다시 올린다
+      this.lowerT += ((this.lockLook ? 1 : 0) - this.lowerT) * Math.min(1, dt * 2.5);
+      const ease = this.lowerT * this.lowerT * (3 - 2 * this.lowerT);
+      const height = b.radii.reduce((a, r) => a + 2 * r, 0);
+      this.hand.mesh.position.set(this.pos.x + f.x * dist, this.feetY + 0.55 - ease * (height + 0.9), this.pos.z + f.z * dist);
       this.hand.mesh.rotation.y = this.yaw;
     }
   }
@@ -637,7 +672,8 @@ export class FieldMode {
     this.camera.quaternion.setFromEuler(new THREE.Euler(pitch, this.yaw, 0, 'YXZ'));
     const moving = this.locked && !this.lockLook && ['KeyW', 'KeyA', 'KeyS', 'KeyD'].some((c) => this.keys.has(c)) ? 1 : 0;
     const pose: ArmPose = this.hand.kind === 'roll' || (this.lmb && this.gatherHold > 0) ? 'roll' : this.hand.kind === 'carry' ? 'carry' : 'idle';
-    this.arms.update(dt, pose, moving, this.state.cold.frostbite ? 1 : this.state.cold.value > 75 ? 0.4 : 0);
+    const lower = this.hand.kind === 'carry' ? this.lowerT * this.lowerT * (3 - 2 * this.lowerT) : 0;
+    this.arms.update(dt, pose, moving, this.state.cold.frostbite ? 1 : this.state.cold.value > 75 ? 0.4 : 0, lower);
   }
 
   private updateHud(): void {
@@ -653,13 +689,20 @@ export class FieldMode {
     this.hud.setCold(s.cold.unlocked, s.cold.value, s.cold.frostbite, vignetteOf(s.cold));
     this.hud.setGather(this.gatherHold / TUNE.gatherHoldSec);
     const r = this.hand.kind === 'roll' ? this.hand.r : this.hand.kind === 'carry' ? this.hand.ball.radii[0] : 0;
-    this.hud.setSize(r > 0 ? `눈덩이 지름 ${(r * 200).toFixed(0)}cm` : '');
-    // 판매대 위 · 눈 없는 눈사람 안내
+    void r; // 눈덩이 크기(지름)는 숫자로 보여 주지 않는다
+    this.hud.setSize('');
+    // 안내: 눈사람을 들고 판매대 가까이 → 우클릭으로 놓기 / 판매대 위 눈 없는 눈사람 / 노인 곁 → E
     const rug = s.balls.find((b) => b.radii.length >= 2 && this.onRug(b) && b.eyes < 2);
-    this.hud.setTip(rug && !['tCarryIn', 'tEyes'].includes(this.step) ? '좌클릭: 연탄 눈 붙이기 · F: 그대로 팔기' : '');
+    const carryToRug = this.hand.kind === 'carry' && this.hand.ball.radii.length >= 2
+      && Math.hypot(this.pos.x - SELL_SPOT.x, this.pos.z - SELL_SPOT.z) < SELL_RADIUS + 2.2;
+    const canAsk = !inTutorial(this.step) && !this.lockLook && s.guideSeen.coalEyes && this.nearElder();
+    this.hud.setTip(carryToRug ? '우클릭으로 놓기'
+      : rug && !['tCarryIn', 'tEyes'].includes(this.step) ? '좌클릭: 연탄 눈 붙이기 · F: 그대로 팔기'
+      : canAsk ? 'E: 노인에게 묻기' : '');
     // 연탄 눈 점선 자리 (붙이면 사라짐)
     const marks: { x: number; y: number }[] = [];
-    if (this.eyesAllowed()) {
+    // 점선은 처음 한 번만 (그 뒤로는 노인에게 물었을 때 잠깐)
+    if (this.eyesAllowed() && (!s.guideSeen.coalEyes || this.time < this.guideUntil)) {
       const w = this.renderer.domElement.clientWidth, h = this.renderer.domElement.clientHeight;
       for (const b of s.balls) {
         if (b.radii.length < 2 || b.eyes >= 2 || !insideShop(b.x, b.z)) continue;

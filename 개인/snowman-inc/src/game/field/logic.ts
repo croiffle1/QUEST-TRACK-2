@@ -26,8 +26,11 @@ export const TUNE = {
   idleLimitSec: 90,        // 밖에 둔 눈덩이가 사라지기까지
   idleFadeSec: 10,
   // 밑동 평가 · 튜토리얼 자동 멈춤
-  baseMin: 0.42,
+  baseMin: 0.42,           // 값 매기기용 (듬직함 점수 범위)
   baseMax: 0.68,
+  baseIdealCm: 100,        // 실전 밑동 평가: 지름 100cm 가 딱 좋음
+  baseTolCm: 2,            // 100cm 에서 2cm 이상 벗어나면 다시 만들라고 함
+  guideShowSec: 8,         // 노인에게 물으면 붙일 자리를 다시 보여 주는 시간
   tutBaseR: 0.5,
   tutTopR: 0.33,
   topReadyR: 0.28,
@@ -76,6 +79,7 @@ export function createFieldState(): FieldState {
     balls: [],
     baseId: null,
     nextId: 1,
+    guideSeen: {},
   };
 }
 
@@ -87,9 +91,11 @@ export function grow(r: number, clearedArea: number): number {
   return Math.min(TUNE.maxRadius, radiusOf(volumeOf(r) + clearedArea * TUNE.snowDepth));
 }
 
+/** r = 반지름(m). 지름(cm) = r × 200 */
 export function judgeBase(r: number): BaseJudgement {
-  if (r < TUNE.baseMin) return 'small';
-  if (r > TUNE.baseMax) return 'big';
+  const d = r * 200;
+  if (d <= TUNE.baseIdealCm - TUNE.baseTolCm) return 'small';
+  if (d >= TUNE.baseIdealCm + TUNE.baseTolCm) return 'big';
   return 'ok';
 }
 
@@ -145,10 +151,16 @@ export const LINES = {
   carryIn: '이제 눈사람을 통째로 들어서 공방 안으로 가져와.',
   liftMan: '눈사람도 똑같이 우클릭으로 들면 돼.',
   eyes: '공방에 들어왔으면 대충 연탄눈이라도 붙여 봐. 눈만 달아도 훨씬 비싸게 팔 수 있거든.',
+  eyesGuide: '점선으로 보이는 자리에 붙이면 돼. 붙일 자리는 이번만 보여 주는 거니까, 다음부터 헷갈리면 나한테 와서 물어봐.',
+  askEyes: '연탄 눈은 윗공 정면에, 가운데에서 양옆으로 살짝 벌려서 두 개 붙이면 돼. 자리를 다시 보여 주마.',
   practice: '좋아. 그럼 너가 직접 눈사람을 만들어보라고. 안에서 내가 어느정도 지켜봐주고 있으마.',
   small: '그렇게 쪼그만 걸 밑동이라고 하면 바람 한 번에 날아가.',
   big: '욕심이 과하네. 윗공 올리기도 전에 주저앉겠어.',
-  ok: '오, 그 정도면 듬직하군. 이제 그 위에 올릴 몫을 준비해 봐.',
+  ok: '오, 그 정도면 듬직하군.',
+  okTop: '이제 그 위에 올릴 몫을 준비해 봐.',
+  noNeed: '이번 건 굳이 부술 필요 없겠어. 그대로 두자고.',
+  mustBreak: '그건 깨부수고 다시 만들어 봐.',
+  nagBreak: '그 밑동부터 먼저 깨부숴. 그래야 제대로 된 눈사람이 나오지.',
   breakHint: '마음에 안 들면 눈덩이를 든 상태에서 우클릭을 한 번 더 눌러 바닥에 내려놓고, 위로 올라가서 점프(스페이스바)로 밟아 깨부숴.',
   broke: '잘 깼어. 아까 깎인 눈은 금방 다시 쌓일 테니 다시 뭉쳐 봐.',
   kept: '뭐, 굳이 안 부숴도 될 것 같군. 그대로 이어서 윗공을 만들어 봐.',
@@ -215,7 +227,7 @@ export function tutorialStep(s: TutorialState, e: TutorialEvent): TutorialResult
       if (e.type === 'stacked') return go('tCarryIn', 'carryIn', 'liftMan');
       break;
     case 'tCarryIn':
-      if (e.type === 'snowmanInside') return go('tEyes', 'eyes');
+      if (e.type === 'snowmanInside') return go('tEyes', 'eyes', 'eyesGuide');
       break;
     case 'tEyes':
       if (e.type === 'eyesDone') return go('tSell');
@@ -225,11 +237,26 @@ export function tutorialStep(s: TutorialState, e: TutorialEvent): TutorialResult
       break;
     case 'pBase':
       if (e.type === 'baseDropped') {
+        // 평가 먼저 → 부수는 법 → (딱 맞으면) 안 부숴도 됨 + 윗공 / (벗어나면) 부수고 다시
         out.lines.push(e.judgement);
+        out.state.awaitingBreakChoice = false;
+        if (e.judgement === 'ok') {
+          out.lines.push('breakHint');
+          out.state.breakHintShown = true;
+          return go('pTop', 'noNeed', 'okTop');
+        }
+        out.lines.push('mustBreak');
         if (!s.breakHintShown) { out.lines.push('breakHint'); out.state.breakHintShown = true; }
-        out.state.awaitingBreakChoice = true;
-        return go('pTop');
+        return go('pRedo');
       }
+      break;
+    case 'pRedo':
+      // 크기가 안 맞는 밑동: 깨부수면 다시 만들어 평가받는다
+      if (e.type === 'ballBroken' && e.wasBase) { out.state.awaitingBreakChoice = false; return go('pBase', 'broke'); }
+      if (e.type === 'baseLost') { out.state.awaitingBreakChoice = false; return go('pBase'); }
+      if (e.type === 'ballCreated' && !s.awaitingBreakChoice) { out.state.awaitingBreakChoice = true; out.lines.push('nagBreak'); return out; }
+      if (e.type === 'topReady' && !s.topHintShown) { out.state.topHintShown = true; return go('pStack', 'topDone'); }
+      if (e.type === 'stacked') return go('pStack');
       break;
     case 'pTop':
       if (e.type === 'baseLost') { out.state.awaitingBreakChoice = false; return go('pBase'); }
