@@ -78,7 +78,7 @@ function workshop(): THREE.Group {
     g.add(win);
   }
   // 간판
-  const sign = mesh(new THREE.PlaneGeometry(2.4, 0.6), new THREE.MeshStandardMaterial({ map: textTexture(['눈사람 공방'], '#3a2416', '#ffe6b0', 512, 128), emissive: 0x332211 }), 0, H + 0.05, SHOP.maxZ + T + 0.03);
+  const sign = mesh(new THREE.PlaneGeometry(2.4, 0.6), new THREE.MeshStandardMaterial({ map: textTexture(['눈사람 공방'], '#3a2416', '#ffe6b0', 512, 128), emissive: 0x332211 }), 0, H - 0.4, SHOP.maxZ + T + 0.03); // 문 위 벽 한가운데 (지붕 처마 아래)
   g.add(sign);
   // 따뜻한 빛
   const inner = new THREE.PointLight(0xffb066, 30, 14, 1.6);
