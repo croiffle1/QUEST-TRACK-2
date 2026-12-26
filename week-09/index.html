@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>week-09 · 친구와 함께하는 게임</title>
+<title>week-09 · 별 모으기</title>
 <style>
   :root {
     --bg: #fbf4e6; --card: #fffdf7; --text: #1b2a4e; --muted: #4a5878; --line: #eadfca;
@@ -32,8 +32,29 @@
   #status { font-size: 0.9rem; color: var(--muted); margin-bottom: 12px; }
   #status.off { color: var(--err); }
   .code { font-size: 1.6rem; font-weight: 800; letter-spacing: 0.25em; }
-  .count { font-size: clamp(5rem, 28vw, 9rem); font-weight: 900; text-align: center; line-height: 1; margin: 8px 0 20px; font-variant-numeric: tabular-nums; }
-  #plus { display: block; width: 100%; font-size: 1.8rem; padding: 16px; }
+  main.wide { max-width: 720px; }
+  .hud { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 8px; margin-bottom: 10px; }
+  .pl { display: flex; align-items: center; gap: 8px; font-weight: 700; min-width: 0; }
+  .pl.right { justify-content: flex-end; text-align: right; }
+  .pl .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .pl .sc { font-size: 1.8rem; font-weight: 900; font-variant-numeric: tabular-nums; }
+  .chip { width: 14px; height: 14px; border-radius: 50%; flex: none; }
+  #timer { font-size: 1.6rem; font-weight: 900; font-variant-numeric: tabular-nums; min-width: 3.2em; text-align: center; }
+  #timer.hurry { color: var(--coral-deep); }
+  .stage { position: relative; }
+  canvas { display: block; width: 100%; height: auto; border-radius: 12px; background: #fff; touch-action: none; }
+  .overlay { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px;
+             background: rgba(251, 244, 230, 0.88); border-radius: 12px; text-align: center; padding: 16px; }
+  .overlay .big { font-size: clamp(2rem, 9vw, 3.4rem); font-weight: 900; }
+  .overlay .msg { color: var(--muted); }
+  #banner { position: absolute; left: 50%; top: 10px; transform: translateX(-50%); background: var(--text); color: #fff;
+            padding: 6px 14px; border-radius: 999px; font-weight: 700; pointer-events: none; opacity: 0; transition: opacity .2s; white-space: nowrap; }
+  #banner.show { opacity: 1; }
+  .help { color: var(--muted); font-size: 0.9rem; margin-top: 10px; }
+  .pad { display: none; grid-template-columns: repeat(3, 56px); gap: 6px; justify-content: center; margin-top: 12px; }
+  .pad button { padding: 12px 0; font-size: 1.2rem; }
+  @media (pointer: coarse) { .pad { display: grid; } }
+  .legend { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 0.85rem; color: var(--muted); margin-top: 8px; }
   ul { list-style: none; padding: 0; margin: 0; }
   li { display: flex; align-items: center; gap: 8px; padding: 6px 0; }
   .dot { width: 10px; height: 10px; border-radius: 50%; background: #c9c2b4; flex: none; }
@@ -45,8 +66,8 @@
 </head>
 <body>
 <main>
-  <h1>친구와 함께하는 게임</h1>
-  <p class="sub">방 코드로 만나서 함께 숫자를 올려요.</p>
+  <h1>별 모으기</h1>
+  <p class="sub">방 코드로 만나서, 1분 동안 별을 더 많이 모은 사람이 이겨요.</p>
   <div id="status">연결하는 중…</div>
   <div id="error" role="alert"></div>
 
@@ -72,8 +93,30 @@
       <div class="sub" style="margin:4px 0 0">친구에게 이 코드를 알려 주세요.</div>
     </div>
     <div class="card">
-      <div id="count" class="count" aria-live="polite">…</div>
-      <button id="plus">+1</button>
+      <div class="hud">
+        <div class="pl"><span class="chip" style="background:#ff7a5c"></span><span id="n1" class="nm">빈자리</span><span id="s1" class="sc">0</span></div>
+        <div id="timer">1:00</div>
+        <div class="pl right"><span id="s2" class="sc">0</span><span id="n2" class="nm">빈자리</span><span class="chip" style="background:#3b7bd8"></span></div>
+      </div>
+      <div class="stage">
+        <canvas id="cv" width="600" height="440" aria-label="별 모으기 판"></canvas>
+        <div id="banner"></div>
+        <div id="overlay" class="overlay">
+          <div id="ovBig" class="big">불러오는 중…</div>
+          <div id="ovMsg" class="msg"></div>
+          <button id="aiBtn" hidden>AI와 함께 하기</button>
+          <button id="againBtn" hidden>한 판 더</button>
+        </div>
+      </div>
+      <div class="pad" aria-label="방향 단추">
+        <span></span><button class="soft" data-d="0,-1">▲</button><span></span>
+        <button class="soft" data-d="-1,0">◀</button><button class="soft" data-d="0,1">▼</button><button class="soft" data-d="1,0">▶</button>
+      </div>
+      <div id="role" class="help"></div>
+      <div class="legend">
+        <span>⭐ 별 +1 · 🌟 황금별 +2</span><span>🧊 얼음: 미끄러짐</span><span>➜ 화살표: 밀려남</span>
+        <span>🌀 문: 짝 문으로 순간이동</span><span>👻 유령 · 🔴 레이저: 맞으면 1.5초 기절</span>
+      </div>
     </div>
     <!-- ③ 접속 중 표시 -->
     <div class="card">
@@ -84,7 +127,8 @@
 </main>
 
 <script type="module">
-import * as game from "./game.js?v=1";
+import * as game from "./game.js?v=2";
+import * as B from "./board.js?v=1";
 
 const $ = (id) => document.getElementById(id);
 const store = {
@@ -107,16 +151,19 @@ function setBusy(b) {
   $("join").disabled = b;
 }
 
+// ── 서버에서 온 값 (화면은 이것만 그린다) ──
+let view = null;
+let lastStarN = "";
+const COLORS = { p1: "#ff7a5c", p2: "#3b7bd8" };
+
 const handlers = {
-  onCount(n) { $("count").textContent = n.toLocaleString("ko-KR"); },
   onPeople(list) {
-    const ul = $("people");
-    ul.replaceChildren(...list.map((p) => {
+    $("people").replaceChildren(...list.map((p) => {
       const li = document.createElement("li");
       const dot = document.createElement("span");
       dot.className = "dot" + (p.online ? " on" : "");
       const nm = document.createElement("span");
-      nm.textContent = p.name + (p.isMe ? " (나)" : "");
+      nm.textContent = `${p.name}${p.isMe ? " (나)" : ""} · ${p.role}`;
       const st = document.createElement("span");
       st.className = "who-state" + (p.online ? " on" : "");
       st.textContent = p.online ? "접속 중" : "나감";
@@ -124,9 +171,180 @@ const handlers = {
       return li;
     }));
   },
+  onGame(v) {
+    view = v;
+    for (const s of ["p1", "p2"]) {
+      const p = v.players[s];
+      $("n" + s[1]).textContent = p ? p.name + (p.isMe ? " (나)" : "") : "빈자리";
+      $("s" + s[1]).textContent = p ? p.score : 0;
+    }
+    // 누가 별을 주웠는지 (서버가 정한 값)
+    const key = v.last ? `${v.round}:${v.last.n}` : "";
+    if (key && key !== lastStarN && v.players[v.last.seat]) {
+      if (lastStarN) banner(`${v.players[v.last.seat].name} +${v.last.v}${v.last.v === 2 ? " 황금별!" : ""}`);
+    }
+    lastStarN = key;
+    $("role").textContent = v.me ? `나는 ${v.me === "p1" ? "주황" : "파랑"}이에요. 방향키(또는 W A S D)로 움직여요.`
+      : "자리가 다 차서 구경하는 중이에요. 다음 판에 빈자리가 생기면 들어가요.";
+    updateOverlay();
+  },
   onError: showError,
 };
 
+let bannerTimer = 0;
+function banner(text) {
+  $("banner").textContent = text;
+  $("banner").classList.add("show");
+  clearTimeout(bannerTimer);
+  bannerTimer = setTimeout(() => $("banner").classList.remove("show"), 1600);
+}
+
+function updateOverlay() {
+  const v = view;
+  if (!v) return;
+  const now = game.serverNow();
+  const ov = $("overlay"), big = $("ovBig"), msg = $("ovMsg");
+  $("aiBtn").hidden = true; $("againBtn").hidden = true;
+  if (v.phase === "play" && now >= v.startAt) { ov.hidden = true; return; }
+  ov.hidden = false;
+  if (v.phase === "play") {
+    big.textContent = Math.ceil((v.startAt - now) / 1000);
+    msg.textContent = "곧 시작해요! 별을 먼저 주우세요.";
+  } else if (v.phase === "wait") {
+    big.textContent = "친구를 기다리는 중";
+    msg.textContent = "방 코드를 친구에게 알려 주세요. 두 사람이 모이면 바로 시작해요.";
+    if (v.me) $("aiBtn").hidden = false;
+  } else {
+    const w = v.winner === "draw" ? null : v.players[v.winner];
+    big.textContent = v.winner === "draw" ? "비겼어요!" : `${w ? w.name : "?"} 승리!`;
+    const p1 = v.players.p1, p2 = v.players.p2;
+    const ag = ["p1", "p2"].filter((s) => v.players[s] && v.players[s].again).map((s) => v.players[s].name);
+    msg.textContent = `${p1 ? p1.name : "?"} ${v.players.p1?.score ?? 0} : ${v.players.p2?.score ?? 0} ${p2 ? p2.name : "?"}`
+      + (ag.length ? ` · 한 판 더: ${ag.join(", ")}` : " · 두 사람 모두 \"한 판 더\" 를 누르면 새로 시작해요.");
+    if (v.me) {
+      $("againBtn").hidden = false;
+      $("againBtn").disabled = !!v.players[v.me]?.again;
+      $("againBtn").textContent = v.players[v.me]?.again ? "친구를 기다리는 중…" : "한 판 더";
+    }
+  }
+}
+
+// ── 그리기 (0.1초보다 자주. 장애물은 서버 시계로 계산해서 두 화면이 같다) ──
+const cv = $("cv"), ctx = cv.getContext("2d");
+const C = 40;
+const ARROWS = { ">": 0, "v": Math.PI / 2, "<": Math.PI, "^": -Math.PI / 2 };
+let lastElapsedMark = -1;
+
+function draw() {
+  requestAnimationFrame(draw);
+  if (!view || $("room").hidden) return;
+  const v = view, b = v.board, now = game.serverNow();
+  const elapsed = now - v.startAt;
+  // 남은 시간
+  let left = v.phase === "play" ? Math.max(0, Math.min(B.ROUND_MS, v.endAt - now)) : (v.phase === "end" ? 0 : B.ROUND_MS);
+  const sec = Math.ceil(left / 1000);
+  $("timer").textContent = `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, "0")}`;
+  $("timer").className = v.phase === "play" && sec <= 10 ? "hurry" : "";
+  if (v.phase === "play") {
+    const mark = elapsed >= B.GHOST2_FROM ? 2 : elapsed >= B.LASER_FROM ? 1 : 0;
+    if (lastElapsedMark >= 0 && mark > lastElapsedMark) banner(mark === 1 ? "🔴 레이저 등장!" : "👻 빠른 유령 등장!");
+    lastElapsedMark = mark;
+  } else lastElapsedMark = -1;
+  updateOverlay();
+
+  ctx.fillStyle = "#fffdf7";
+  ctx.fillRect(0, 0, cv.width, cv.height);
+  if (!b) return;
+  ctx.textAlign = "center"; ctx.textBaseline = "middle";
+  for (let y = 0; y < B.H; y++) for (let x = 0; x < B.W; x++) {
+    const t = B.tileAt(b, x, y), px = x * C, py = y * C;
+    ctx.fillStyle = (x + y) % 2 ? "#fbf4e6" : "#f6ecd8";
+    ctx.fillRect(px, py, C, C);
+    if (t === "#") { ctx.fillStyle = "#1b2a4e"; roundRect(px + 2, py + 2, C - 4, C - 4, 6); ctx.fillStyle = "#2c3e6b"; ctx.fillRect(px + 6, py + 6, C - 12, 5); }
+    else if (t === "~") { ctx.fillStyle = "#cdeefc"; ctx.fillRect(px, py, C, C); ctx.strokeStyle = "#ffffff"; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(px + 8, py + 30); ctx.lineTo(px + 18, py + 20); ctx.moveTo(px + 20, py + 32); ctx.lineTo(px + 32, py + 20); ctx.stroke(); }
+    else if (t in ARROWS) { ctx.save(); ctx.translate(px + C / 2, py + C / 2); ctx.rotate(ARROWS[t]); ctx.fillStyle = "#ffd2c6"; ctx.fillRect(-C / 2 + 2, -C / 2 + 2, C - 4, C - 4);
+      ctx.fillStyle = "#d9583c"; ctx.beginPath(); ctx.moveTo(12, 0); ctx.lineTo(-6, -11); ctx.lineTo(-6, 11); ctx.closePath(); ctx.fill(); ctx.restore(); }
+    else if (t === "o") { ctx.save(); ctx.translate(px + C / 2, py + C / 2); ctx.rotate(now / 300);
+      ctx.strokeStyle = "#7c4dff"; ctx.lineWidth = 4; ctx.beginPath(); ctx.arc(0, 0, 13, 0, Math.PI * 1.5); ctx.stroke();
+      ctx.strokeStyle = "#c3a8ff"; ctx.beginPath(); ctx.arc(0, 0, 7, Math.PI, Math.PI * 2.4); ctx.stroke(); ctx.restore(); }
+  }
+  // 레이저
+  if (v.phase === "play" && elapsed >= 0) {
+    const l = B.laserState(elapsed);
+    const beam = (state, horiz, i) => {
+      if (state === "none" || state === "off") {
+        ctx.fillStyle = "rgba(217,88,60,0.18)";
+        horiz ? ctx.fillRect(0, i * C + C / 2 - 1, cv.width, 2) : ctx.fillRect(i * C + C / 2 - 1, 0, 2, cv.height);
+        return;
+      }
+      if (state === "warn") { if (Math.floor(now / 120) % 2) return; ctx.fillStyle = "rgba(255,60,60,0.35)"; }
+      else ctx.fillStyle = "rgba(255,30,30,0.75)";
+      const w = state === "on" ? 14 : 6;
+      horiz ? ctx.fillRect(0, i * C + C / 2 - w / 2, cv.width, w) : ctx.fillRect(i * C + C / 2 - w / 2, 0, w, cv.height);
+    };
+    if (l.row !== "none") { beam(l.row, true, b.lasers.row); beam(l.col, false, b.lasers.col); }
+  }
+  // 별
+  if (v.star && v.phase === "play") {
+    const pulse = 1 + 0.08 * Math.sin(now / 150);
+    ctx.font = `${Math.round((v.star.v === 2 ? 32 : 26) * pulse)}px serif`;
+    ctx.fillText(v.star.v === 2 ? "🌟" : "⭐", v.star.x * C + C / 2, v.star.y * C + C / 2 + 1);
+  }
+  // 유령
+  if (v.phase === "play" && elapsed >= 0 && elapsed < B.ROUND_MS) {
+    ctx.font = "26px serif";
+    for (const g of B.ghostCells(b, elapsed)) ctx.fillText("👻", g.x * C + C / 2, g.y * C + C / 2 + 1);
+  }
+  // 두 사람 (서버가 받아 준 자리)
+  for (const s of ["p1", "p2"]) {
+    const p = v.players[s];
+    if (!p || !p.pos) continue;
+    const cx = p.pos.x * C + C / 2, cy = p.pos.y * C + C / 2;
+    const stunned = p.pos.s > now;
+    ctx.globalAlpha = stunned ? 0.55 : 1;
+    ctx.fillStyle = COLORS[s];
+    ctx.beginPath(); ctx.arc(cx, cy, 15, 0, Math.PI * 2); ctx.fill();
+    ctx.lineWidth = p.isMe ? 4 : 2; ctx.strokeStyle = p.isMe ? "#1b2a4e" : "#ffffff"; ctx.stroke();
+    ctx.globalAlpha = 1;
+    ctx.font = "18px serif";
+    ctx.fillText(p.isAI ? "🤖" : (stunned ? "💫" : "🙂"), cx, cy + 1);
+    if (stunned) { ctx.font = "16px serif"; ctx.fillText("💫", cx, cy - 22); }
+    ctx.font = "bold 11px system-ui, sans-serif"; ctx.fillStyle = "#1b2a4e";
+    ctx.fillText(p.name, cx, p.pos.y === 0 ? cy + 26 : cy - 24);
+  }
+}
+function roundRect(x, y, w, h, r) { ctx.beginPath(); ctx.roundRect(x, y, w, h, r); ctx.fill(); }
+requestAnimationFrame(draw);
+
+// ── 방향키: 누르고 있으면 계속 간다 ──
+const KEYS = { ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0], w: [0, -1], s: [0, 1], a: [-1, 0], d: [1, 0] };
+let held = null;
+addEventListener("keydown", (e) => {
+  if ($("room").hidden || e.target.tagName === "INPUT") return;
+  const d = KEYS[e.key.length === 1 ? e.key.toLowerCase() : e.key];
+  if (!d) return;
+  e.preventDefault();
+  held = d;
+  game.move(d[0], d[1]);
+});
+addEventListener("keyup", (e) => {
+  const d = KEYS[e.key.length === 1 ? e.key.toLowerCase() : e.key];
+  if (d && held && d[0] === held[0] && d[1] === held[1]) held = null;
+});
+addEventListener("blur", () => { held = null; });
+setInterval(() => { if (held) game.move(held[0], held[1]); }, 60);
+document.querySelectorAll(".pad button").forEach((btn) => {
+  const d = btn.dataset.d.split(",").map(Number);
+  btn.addEventListener("pointerdown", (e) => { e.preventDefault(); held = d; game.move(d[0], d[1]); });
+  btn.addEventListener("pointerup", () => { held = null; });
+  btn.addEventListener("pointerleave", () => { held = null; });
+});
+
+$("aiBtn").addEventListener("click", () => game.playWithAI());
+$("againBtn").addEventListener("click", () => game.playAgain());
+
+// ── 방 만들기 · 들어가기 ──
 async function enter(code) {
   if (busy) return;
   setBusy(true);
@@ -137,9 +355,9 @@ async function enter(code) {
     store.set("qt09-name", r.name);
     history.replaceState(null, "", "#" + r.code);
     $("roomCode").textContent = r.code;
-    $("count").textContent = "…";
     $("enter").hidden = true;
     $("room").hidden = false;
+    document.querySelector("main").classList.add("wide");
   } catch (e) {
     showError(e);
   } finally {
@@ -160,11 +378,6 @@ $("create").addEventListener("click", async () => {
 $("join").addEventListener("click", () => enter($("code").value));
 $("code").addEventListener("keydown", (e) => { if (e.key === "Enter") enter($("code").value); });
 $("code").addEventListener("input", (e) => { e.target.value = e.target.value.toUpperCase(); });
-
-// [+1]: 숫자는 서버가 받아 준 값이 돌아올 때만 바뀐다 (여기서 직접 바꾸지 않는다)
-$("plus").addEventListener("click", () => {
-  game.addOne().catch(showError);
-});
 
 game.start((on) => {
   $("status").textContent = on ? "서버와 연결됨" : "서버와 연결이 끊겼어요. 다시 이어지기를 기다리는 중…";
