@@ -106,6 +106,7 @@
           <div id="ovMsg" class="msg"></div>
           <button id="aiBtn" hidden>AI와 함께 하기</button>
           <button id="againBtn" hidden>한 판 더</button>
+          <button id="homeBtn" class="soft" hidden>처음 화면으로</button>
         </div>
       </div>
       <div class="pad" aria-label="방향 단추">
@@ -127,7 +128,7 @@
 </main>
 
 <script type="module">
-import * as game from "./game.js?v=2";
+import * as game from "./game.js?v=3";
 import * as B from "./board.js?v=1";
 
 const $ = (id) => document.getElementById(id);
@@ -154,6 +155,7 @@ function setBusy(b) {
 // ── 서버에서 온 값 (화면은 이것만 그린다) ──
 let view = null;
 let lastStarN = "";
+let lastPhase = "";
 const COLORS = { p1: "#ff7a5c", p2: "#3b7bd8" };
 
 const handlers = {
@@ -184,6 +186,8 @@ const handlers = {
       if (lastStarN) banner(`${v.players[v.last.seat].name} +${v.last.v}${v.last.v === 2 ? " 황금별!" : ""}`);
     }
     lastStarN = key;
+    if (lastPhase === "pause" && v.phase === "play") banner("돌아왔어요! 이어서 해요");
+    lastPhase = v.phase;
     $("role").textContent = v.me ? `나는 ${v.me === "p1" ? "주황" : "파랑"}이에요. 방향키(또는 W A S D)로 움직여요.`
       : "자리가 다 차서 구경하는 중이에요. 다음 판에 빈자리가 생기면 들어가요.";
     updateOverlay();
@@ -204,12 +208,16 @@ function updateOverlay() {
   if (!v) return;
   const now = game.serverNow();
   const ov = $("overlay"), big = $("ovBig"), msg = $("ovMsg");
-  $("aiBtn").hidden = true; $("againBtn").hidden = true;
+  $("aiBtn").hidden = true; $("againBtn").hidden = true; $("homeBtn").hidden = true;
   if (v.phase === "play" && now >= v.startAt) { ov.hidden = true; return; }
   ov.hidden = false;
   if (v.phase === "play") {
     big.textContent = Math.ceil((v.startAt - now) / 1000);
     msg.textContent = "곧 시작해요! 별을 먼저 주우세요.";
+  } else if (v.phase === "pause") {
+    const who = v.players[v.gone];
+    big.textContent = "친구가 나갔어요";
+    msg.textContent = `${who ? who.name : "친구"} 님을 기다리는 중… ${Math.max(0, Math.ceil((v.waitUntil - now) / 1000))}초 안에 돌아오면 이어서 해요.`;
   } else if (v.phase === "wait") {
     big.textContent = "친구를 기다리는 중";
     msg.textContent = "방 코드를 친구에게 알려 주세요. 두 사람이 모이면 바로 시작해요.";
@@ -221,7 +229,11 @@ function updateOverlay() {
     const ag = ["p1", "p2"].filter((s) => v.players[s] && v.players[s].again).map((s) => v.players[s].name);
     msg.textContent = `${p1 ? p1.name : "?"} ${v.players.p1?.score ?? 0} : ${v.players.p2?.score ?? 0} ${p2 ? p2.name : "?"}`
       + (ag.length ? ` · 한 판 더: ${ag.join(", ")}` : " · 두 사람 모두 \"한 판 더\" 를 누르면 새로 시작해요.");
-    if (v.me) {
+    if (v.forfeit) {
+      const f = v.players[v.forfeit];
+      msg.textContent = `${f ? f.name : "친구"} 님이 돌아오지 않아서 끝났어요. (${v.players.p1?.score ?? 0} : ${v.players.p2?.score ?? 0})`;
+      $("homeBtn").hidden = false;
+    } else if (v.me) {
       $("againBtn").hidden = false;
       $("againBtn").disabled = !!v.players[v.me]?.again;
       $("againBtn").textContent = v.players[v.me]?.again ? "친구를 기다리는 중…" : "한 판 더";
@@ -238,14 +250,15 @@ let lastElapsedMark = -1;
 function draw() {
   requestAnimationFrame(draw);
   if (!view || $("room").hidden) return;
-  const v = view, b = v.board, now = game.serverNow();
+  const v = view, b = v.board, real = game.serverNow();
+  const now = v.phase === "pause" ? v.pausedAt : real; // 멈춘 동안은 시간이 흐르지 않는다
   const elapsed = now - v.startAt;
   // 남은 시간
-  let left = v.phase === "play" ? Math.max(0, Math.min(B.ROUND_MS, v.endAt - now)) : (v.phase === "end" ? 0 : B.ROUND_MS);
+  let left = v.phase === "play" || v.phase === "pause" ? Math.max(0, Math.min(B.ROUND_MS, v.endAt - now)) : (v.phase === "end" ? 0 : B.ROUND_MS);
   const sec = Math.ceil(left / 1000);
   $("timer").textContent = `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, "0")}`;
   $("timer").className = v.phase === "play" && sec <= 10 ? "hurry" : "";
-  if (v.phase === "play") {
+  if (v.phase === "play" || v.phase === "pause") {
     const mark = elapsed >= B.GHOST2_FROM ? 2 : elapsed >= B.LASER_FROM ? 1 : 0;
     if (lastElapsedMark >= 0 && mark > lastElapsedMark) banner(mark === 1 ? "🔴 레이저 등장!" : "👻 빠른 유령 등장!");
     lastElapsedMark = mark;
@@ -270,7 +283,7 @@ function draw() {
       ctx.strokeStyle = "#c3a8ff"; ctx.beginPath(); ctx.arc(0, 0, 7, Math.PI, Math.PI * 2.4); ctx.stroke(); ctx.restore(); }
   }
   // 레이저
-  if (v.phase === "play" && elapsed >= 0) {
+  if ((v.phase === "play" || v.phase === "pause") && elapsed >= 0) {
     const l = B.laserState(elapsed);
     const beam = (state, horiz, i) => {
       if (state === "none" || state === "off") {
@@ -286,13 +299,13 @@ function draw() {
     if (l.row !== "none") { beam(l.row, true, b.lasers.row); beam(l.col, false, b.lasers.col); }
   }
   // 별
-  if (v.star && v.phase === "play") {
+  if (v.star && (v.phase === "play" || v.phase === "pause")) {
     const pulse = 1 + 0.08 * Math.sin(now / 150);
     ctx.font = `${Math.round((v.star.v === 2 ? 32 : 26) * pulse)}px serif`;
     ctx.fillText(v.star.v === 2 ? "🌟" : "⭐", v.star.x * C + C / 2, v.star.y * C + C / 2 + 1);
   }
   // 유령
-  if (v.phase === "play" && elapsed >= 0 && elapsed < B.ROUND_MS) {
+  if ((v.phase === "play" || v.phase === "pause") && elapsed >= 0 && elapsed < B.ROUND_MS) {
     ctx.font = "26px serif";
     for (const g of B.ghostCells(b, elapsed)) ctx.fillText("👻", g.x * C + C / 2, g.y * C + C / 2 + 1);
   }
@@ -343,6 +356,14 @@ document.querySelectorAll(".pad button").forEach((btn) => {
 
 $("aiBtn").addEventListener("click", () => game.playWithAI());
 $("againBtn").addEventListener("click", () => game.playAgain());
+$("homeBtn").addEventListener("click", async () => {
+  await game.leave();
+  view = null; lastStarN = ""; lastPhase = "";
+  history.replaceState(null, "", location.pathname);
+  $("room").hidden = true;
+  $("enter").hidden = false;
+  document.querySelector("main").classList.remove("wide");
+});
 
 // ── 방 만들기 · 들어가기 ──
 async function enter(code) {

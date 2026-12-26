@@ -9,6 +9,9 @@
 //   online/{uid}/{연결}    열려 있는 탭 하나마다 true (탭이 닫히면 서버가 지움 → 하나라도 있으면 "접속 중")
 //   state                  두 사람이 함께 쓰는 게임 값은 여기에만 둔다
 //     game                 판 전체 (자리 · 단계 · 시간 · 별 · 점수 · 이긴 사람 · 한 판 더). 언제나 transaction 으로만 바꾼다
+//                          게임 중에 친구가 나가면 phase = "pause", pausedAt(멈춘 시각), waitUntil(20초 뒤), gone(나간 자리)
+//                          20초 안에 돌아오면 멈춘 만큼 startAt · endAt 을 뒤로 밀고 이어서 한다.
+//                          안 돌아오면 phase = "end", winner = 남은 사람, forfeit = 나간 자리
 //     pos/p1, pos/p2       두 사람(또는 AI)의 자리 { x, y, r: 몇 번째 판, s: 이 시각까지 기절 }
 //
 // "화면에는 서버가 받아 준 값만 보인다"
@@ -46,6 +49,7 @@ const LOBBY = "0000";              // week-08 방 목록용 방. 여기서는 �
 const SEATS = ["p1", "p2"];
 const MOVE_GAP_MS = 110;           // 한 칸 움직이고 다음 칸까지 최소 간격
 const AI_GAP_MS = 260;             // AI 는 사람보다 조금 느리다
+export const WAIT_MS = 20000;      // 친구가 나가면 기다려 주는 시간
 
 const app = initializeApp(firebaseConfig);
 const auth = getAuth(app);
@@ -156,7 +160,7 @@ export async function joinRoom(rawCode, rawName, h) {
     serverPos: {},                 // 서버에서 온 자리
     mine: {},                      // 내가 쓰는 자리(내 자리 · AI): seat → { acked, busy, last }
     board: null,
-    seatTry: 0, picking: "", finishing: 0, timer: 0,
+    seatTry: 0, picking: "", finishing: 0, pausing: 0, timer: 0,
   };
   room = r;
 
@@ -224,7 +228,7 @@ function cleanGame(v) {
   const seats = {};
   for (const s of SEATS) seats[s] = isUid(v.seats?.[s]) ? v.seats[s] : null;
   return {
-    phase: ["play", "end"].includes(v.phase) ? v.phase : "wait",
+    phase: ["play", "pause", "end"].includes(v.phase) ? v.phase : "wait",
     seats,
     round: int(v.round),
     seed: int(v.seed),
@@ -234,6 +238,10 @@ function cleanGame(v) {
     scores: { p1: int(v.scores?.p1), p2: int(v.scores?.p2) },
     winner: ["p1", "p2", "draw"].includes(v.winner) ? v.winner : null,
     again: { p1: v.again?.p1 === true, p2: v.again?.p2 === true },
+    pausedAt: int(v.pausedAt),
+    waitUntil: int(v.waitUntil),
+    gone: SEATS.includes(v.gone) ? v.gone : null,
+    forfeit: SEATS.includes(v.forfeit) ? v.forfeit : null,
     last: v.last && SEATS.includes(v.last.seat) ? { seat: v.last.seat, v: v.last.v === 2 ? 2 : 1, n: int(v.last.n) } : null,
   };
 }
@@ -268,6 +276,7 @@ function emit(r) {
   r.h.onGame({
     phase: g.phase, round: g.round, startAt: g.startAt, endAt: g.endAt,
     star: g.star, winner: g.winner, last: g.last, board: r.board,
+    pausedAt: g.pausedAt, waitUntil: g.waitUntil, gone: g.gone, forfeit: g.forfeit,
     me: mySeat(r),
     players: Object.fromEntries(SEATS.map((s) => [s, g.seats[s] ? {
       uid: g.seats[s], name: nameOf(r, g.seats[s]), isAI: g.seats[s] === AI, isMe: g.seats[s] === myUid,
@@ -294,15 +303,20 @@ function newRound(g, now) {
   g.startAt = now + B.COUNTDOWN_MS; g.endAt = g.startAt + B.ROUND_MS;
   g.star = { ...star, v: 1, n: 1 };
   g.scores = { p1: 0, p2: 0 }; g.winner = null; g.again = { p1: false, p2: false }; g.last = null;
+  clearPause(g); g.forfeit = null;
   return g;
 }
+
+function clearPause(g) { g.pausedAt = null; g.waitUntil = null; g.gone = null; }
 
 // 자리 정리: 판이 진행 중이 아닐 때, 나간 사람의 자리를 비우고, 빈자리(또는 AI 자리)가 있으면 내가 앉는다.
 // 두 자리가 차면 곧바로 시작한다. 세 번째 사람부터는 자리가 없어서 구경한다.
 function manage(r) {
   if (room !== r || !r.members || !r.online || !r.game || !r.connOk) return;
   const g = r.game;
-  if (g.phase === "play") return;
+  if (g.phase === "play" || g.phase === "pause") return;
+  // 친구가 안 돌아와서 이긴 사람이 결과를 보고 있는 동안은 자리를 그대로 둔다 ("처음 화면으로" 를 누르면 풀림)
+  if (g.phase === "end" && g.forfeit && isOnline(r, g.seats[g.winner])) return;
   const gone = (uid) => uid && uid !== AI && !isOnline(r, uid);
   const me = mySeat(r);
   const needClean = SEATS.some((s) => gone(g.seats[s]));
@@ -312,7 +326,7 @@ function manage(r) {
   r.seatTry = Date.now();
   const offline = new Set(SEATS.map((s) => g.seats[s]).filter(gone));
   gameTx(r, (cur) => {
-    if (cur.phase === "play") return;
+    if (cur.phase === "play" || cur.phase === "pause") return;
     let changed = false;
     for (const s of SEATS) if (offline.has(cur.seats[s])) { cur.seats[s] = null; changed = true; }
     if (!SEATS.some((s) => cur.seats[s] === myUid)) {
@@ -321,7 +335,7 @@ function manage(r) {
     }
     if (!changed) return;
     // 상대가 바뀌면 지난 판 결과는 지우고, 두 사람이 다 있으면 바로 시작
-    cur.phase = "wait"; cur.winner = null; cur.again = { p1: false, p2: false };
+    cur.phase = "wait"; cur.winner = null; cur.again = { p1: false, p2: false }; cur.forfeit = null;
     if (cur.seats.p1 && cur.seats.p2) return newRound(cur, serverNow());
     return cur;
   });
@@ -332,7 +346,7 @@ export function playWithAI() {
   const r = room;
   if (!r || !mySeat(r)) return;
   gameTx(r, (cur) => {
-    if (cur.phase === "play") return;
+    if (cur.phase === "play" || cur.phase === "pause") return;
     const me = SEATS.find((s) => cur.seats[s] === myUid);
     const other = me === "p1" ? "p2" : "p1";
     if (!me || cur.seats[other]) return;
@@ -346,7 +360,7 @@ export function playAgain() {
   const r = room;
   if (!r || !mySeat(r)) return;
   gameTx(r, (cur) => {
-    if (cur.phase !== "end") return;
+    if (cur.phase !== "end" || cur.forfeit) return;
     const me = SEATS.find((s) => cur.seats[s] === myUid);
     if (!me) return;
     cur.again[me] = true;
@@ -456,8 +470,54 @@ function tick(r) {
       return cur;
     });
   }
-  if (g.phase !== "play") manage(r);
+  watchGone(r, now);
+  if (g.phase !== "play" && g.phase !== "pause") manage(r);
 }
+
+// ── 친구가 나갔을 때 (방에 있는 누구든 지켜본다) ──
+function watchGone(r, now) {
+  const g = r.game;
+  if (!r.members || !r.online || !r.connOk || Date.now() - r.pausing < 1000) return;
+  const gone = (s) => g.seats[s] && g.seats[s] !== AI && !isOnline(r, g.seats[s]);
+  const round = g.round;
+  if (g.phase === "play" && SEATS.some(gone)) {
+    // 게임 중에 나갔다 → 멈추고 20초 기다리기
+    r.pausing = Date.now();
+    const seat = SEATS.find(gone);
+    gameTx(r, (cur) => {
+      if (cur.phase !== "play" || cur.round !== round) return;
+      const t = serverNow();
+      cur.phase = "pause"; cur.pausedAt = t; cur.waitUntil = t + WAIT_MS; cur.gone = seat;
+      return cur;
+    });
+  } else if (g.phase === "pause" && !SEATS.some(gone)) {
+    // 돌아왔다 → 멈춘 만큼 시간을 뒤로 밀고 이어서
+    r.pausing = Date.now();
+    gameTx(r, (cur) => {
+      if (cur.phase !== "pause" || cur.round !== round) return;
+      const shift = Math.max(0, serverNow() - cur.pausedAt);
+      cur.startAt += shift; cur.endAt += shift; cur.phase = "play";
+      clearPause(cur);
+      return cur;
+    });
+  } else if (g.phase === "pause" && now >= g.waitUntil + 200) {
+    // 20초 안에 안 돌아왔다 → 남은 사람이 이김
+    r.pausing = Date.now();
+    const left = SEATS.filter((s) => !gone(s));
+    gameTx(r, (cur) => {
+      if (cur.phase !== "pause" || cur.round !== round || serverNow() < cur.waitUntil) return;
+      cur.phase = "end";
+      cur.forfeit = cur.gone;
+      cur.winner = left.length === 1 ? left[0] : "draw";
+      cur.again = { p1: false, p2: false };
+      clearPause(cur);
+      return cur;
+    });
+  }
+}
+
+// ── 처음 화면으로: 방에서 나온다 ──
+export async function leave() { await leaveRoom(); }
 
 // ── 방에서 나오기 (다른 방으로 옮길 때) ──
 async function leaveRoom() {
