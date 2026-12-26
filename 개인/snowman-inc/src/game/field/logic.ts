@@ -142,16 +142,16 @@ export function vignetteOf(c: ColdState): number {
 // ── 대사 (그대로) ──────────────────────────────────
 export const LINES = {
   opening1: '어이, 거기 외투 껴입은 친구. 빚쟁이한테 쫓겨 온 얼굴이군.',
-  opening2: '이 공방은 돈다발이 아니라 눈사람으로 장부를 채우는 곳이야. 밖으로 나가 봐.',
-  make: '눈밭에 가서 좌클릭을 꾹 눌러 주변 눈을 모아 눈덩이를 만들어.',
+  opening2: '이 공방은 돈다발이 아니라 눈사람으로 장부를 채우는 곳이야.',
+  make: '눈밭에서 좌클릭을 꾹 눌러 주변 눈을 모아 눈덩이를 만들어.',
   roll: '그대로 눈 위에서 눈덩이를 밀고 다니면 지나간 자리의 눈이 모이면서 커질거다.',
   baseDone: '좋아, 딱 그 정도면 돼. 그 자리에 그대로 두고 이젠 똑같은 방법으로 윗공을 만들어보자고.',
-  lift: '다 만든 눈덩이는 우클릭을 한 번 눌러 들어 올려. 다시 우클릭하면 그 자리에 내려놓는다.',
+  lift: '다 만든 눈덩이는 우클릭으로 들어 올려.',
   stack: '눈덩이를 들고 있을 때 좌클릭을 누르면 들고있는 눈이 밑동 위에 턱 올라갈 거야.',
-  carryIn: '이제 눈사람을 통째로 들어서 공방 안으로 가져와.',
-  liftMan: '눈사람도 똑같이 우클릭으로 들면 돼.',
+  carryIn: '이제 우클릭으로 눈사람을 통째로 들어서 공방 안으로 가져와.',
   eyes: '공방에 들어왔으면 대충 연탄눈이라도 붙여 봐. 눈만 달아도 훨씬 비싸게 팔 수 있거든.',
   eyesGuide: '점선으로 보이는 자리에 붙이면 돼. 붙일 자리는 이번만 보여 주는 거니까, 다음부터 헷갈리면 나한테 와서 물어봐.',
+  sellHint: '다 붙였으면 눈사람을 판매대 깔개에 올려놓고 F를 눌러 팔아 봐.',
   askEyes: '연탄 눈은 윗공 정면에, 가운데에서 양옆으로 살짝 벌려서 두 개 붙이면 돼. 자리를 다시 보여 주마.',
   practice: '좋아. 그럼 너가 직접 눈사람을 만들어보라고. 안에서 내가 어느정도 지켜봐주고 있으마.',
   small: '그렇게 쪼그만 걸 밑동이라고 하면 바람 한 번에 날아가.',
@@ -171,6 +171,30 @@ export const LINES = {
 } as const;
 export type LineId = keyof typeof LINES;
 
+/** 이 행동을 하면 그 대사를 바로 넘긴다 (아직 안 나온 대사면 건너뜀) */
+export type LineAction = TutorialEvent['type'] | 'lift';
+export const LINE_ADVANCE: Partial<Record<LineId, LineAction[]>> = {
+  make: ['ballCreated'],
+  roll: ['autoStop'],
+  baseDone: ['ballCreated'],
+  lift: ['lift'],
+  stack: ['stacked'],
+  carryIn: ['snowmanInside'],
+  eyes: ['coalPicked'],
+  eyesGuide: ['eyesDone'],
+  sellHint: ['sold'],
+  practice: ['ballCreated'],
+  mustBreak: ['ballBroken'],
+  breakHint: ['ballBroken', 'ballCreated'],
+  noNeed: ['ballCreated'],
+  okTop: ['ballCreated'],
+  broke: ['ballCreated'],
+  nagBreak: ['ballBroken'],
+  topDone: ['stacked'],
+};
+/** 대사마다 보여 주는 시간(초)을 따로 정할 때 */
+export const LINE_SECONDS: Partial<Record<LineId, number>> = { opening1: 2.6 };
+
 // ── 튜토리얼 상태 기계 ─────────────────────────────
 export type TutorialEvent =
   | { type: 'arriveDoor' }
@@ -179,6 +203,7 @@ export type TutorialEvent =
   | { type: 'autoStop' }
   | { type: 'stacked' }
   | { type: 'snowmanInside' }
+  | { type: 'coalPicked' }
   | { type: 'eyesDone' }
   | { type: 'sold' }
   | { type: 'baseDropped'; judgement: BaseJudgement }
@@ -224,13 +249,17 @@ export function tutorialStep(s: TutorialState, e: TutorialEvent): TutorialResult
       if (e.type === 'autoStop') return go('tStack', 'lift', 'stack');
       break;
     case 'tStack':
-      if (e.type === 'stacked') return go('tCarryIn', 'carryIn', 'liftMan');
+      if (e.type === 'stacked') return go('tCarryIn', 'carryIn');
       break;
     case 'tCarryIn':
-      if (e.type === 'snowmanInside') return go('tEyes', 'eyes', 'eyesGuide');
+      if (e.type === 'snowmanInside') return go('tEyes', 'eyes');
       break;
     case 'tEyes':
-      if (e.type === 'eyesDone') return go('tSell');
+      // 연탄을 집는 순간 붙일 자리(점선) 이야기
+      if (e.type === 'coalPicked') return go('tEyesPlace', 'eyesGuide');
+      break;
+    case 'tEyesPlace':
+      if (e.type === 'eyesDone') return go('tSell', 'sellHint');
       break;
     case 'tSell':
       if (e.type === 'sold') return go('pBase', 'practice');
@@ -297,7 +326,7 @@ export function tutorialStep(s: TutorialState, e: TutorialEvent): TutorialResult
 export const inTutorial = (step: TutorialStep): boolean => step.startsWith('t') || step === 'walk' || step === 'opening';
 /** 지금 단계에서 눈덩이를 새로 만들 수 있는지 */
 export const canMakeBall = (step: TutorialStep): boolean =>
-  !['walk', 'opening', 'tBaseRoll', 'tTopRoll', 'tStack', 'tCarryIn', 'tEyes', 'tSell'].includes(step);
+  !['walk', 'opening', 'tBaseRoll', 'tTopRoll', 'tStack', 'tCarryIn', 'tEyes', 'tEyesPlace', 'tSell'].includes(step);
 /** 튜토리얼 자동 멈춤 크기 (없으면 null) */
 export function autoStopRadius(step: TutorialStep): number | null {
   if (step === 'tBaseRoll') return TUNE.tutBaseR;

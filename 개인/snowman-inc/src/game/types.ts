@@ -237,6 +237,7 @@ export type TutorialStep =
   | 'tStack'
   | 'tCarryIn'
   | 'tEyes'
+  | 'tEyesPlace'
   | 'tSell'
   | 'pBase'
   | 'pRedo'

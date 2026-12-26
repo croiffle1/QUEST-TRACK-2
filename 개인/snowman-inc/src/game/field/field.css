@@ -47,3 +47,9 @@ body.field-mode #app { display: none; }
 .fh-pause b { font-size: 34px; }
 .fh-pause span { font-size: 18px; }
 .fh-pause small { font-size: 13px; opacity: 0.8; }
+
+/* 자막: 흐려졌다가 다시 선명해짐 */
+.fh-sub { transition: opacity 0.28s ease; }
+/* 일시정지 화면의 키 설명 */
+.fh-keys { list-style: none; margin: 10px 0 0; padding: 0; display: grid; grid-template-columns: repeat(2, auto); gap: 6px 26px; font-size: 14px; }
+.fh-keys kbd { display: inline-block; min-width: 1.6em; padding: 1px 7px; margin-right: 6px; border-radius: 5px; background: rgba(255,255,255,0.15); border: 1px solid rgba(255,255,255,0.35); font: inherit; font-weight: 700; }

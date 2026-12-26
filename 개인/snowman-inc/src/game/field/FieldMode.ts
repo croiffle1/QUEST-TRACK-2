@@ -8,12 +8,12 @@ import { disposeObject, mat, mesh } from '../scene/helpers';
 import { Sfx } from '../../ui/sfx';
 import { clamp } from '../util';
 import {
-  TUNE, LINES, type LineId, type TutorialEvent, autoStopRadius, canMakeBall, createFieldState, featureLocked, grow,
+  TUNE, LINES, LINE_ADVANCE, LINE_SECONDS, type LineAction, type LineId, type TutorialEvent, autoStopRadius, canMakeBall, createFieldState, featureLocked, grow,
   inTutorial, judgeBase, priceOf, tickCold, tickIdle, tutorialStep, vignetteOf, FIELD_TIERS, TIER_ORDER,
 } from './logic';
 import { SnowCover } from './snowCover';
 import {
-  COLLIDERS, DOOR, ELDER_DOOR, ELDER_INSIDE, FIELD_BOUNDS, HEATER, SELL_RADIUS, SELL_SPOT, START,
+  COAL_BUCKET, COLLIDERS, DOOR, ELDER_DOOR, ELDER_INSIDE, FIELD_BOUNDS, HEATER, SELL_RADIUS, SELL_SPOT, START,
   createElder, createWorld, insideShop, onPath,
 } from './world';
 import { Arms, type ArmPose } from './arms';
@@ -30,9 +30,13 @@ function keyOf(e: KeyboardEvent): string {
 type Hand =
   | { kind: 'none' }
   | { kind: 'roll'; r: number; mesh: THREE.Group }
-  | { kind: 'carry'; ball: FieldBall; mesh: THREE.Group };
+  | { kind: 'carry'; ball: FieldBall; mesh: THREE.Group }
+  | { kind: 'coal'; n: number };
 
 const PLAYER_R = 0.35;
+const MOVE_KEYS = ['KeyW', 'KeyA', 'KeyS', 'KeyD'];
+/** 연탄 통 (집는 곳) — 화면 가운데 조준선이 이 근처를 지나면 집을 수 있다 */
+const COAL_AIM = COAL_BUCKET.clone().setY(0.5);
 /** 튜토리얼 중 연탄 눈을 아직 못 붙이는 단계 */
 const BEFORE_EYES: TutorialStep[] = ['walk', 'opening', 'tBaseMake', 'tBaseRoll', 'tTopMake', 'tTopRoll', 'tStack', 'tCarryIn'];
 
@@ -114,6 +118,10 @@ export class FieldMode {
 
   // 입력
   private readonly keys = new Set<string>();
+  /** 동작이 끝나 움직임을 멈춘 키: 손을 뗐다가 다시 눌러야 움직인다 */
+  private readonly halted = new Set<string>();
+  /** 손에 든 연탄 모양 (카메라에 붙음) */
+  private readonly coalHeld = new THREE.Group();
   private lmb = false;
   private gatherHold = 0;
   private locked = false;
@@ -124,7 +132,6 @@ export class FieldMode {
   private lowerT = 0;
   /** 노인에게 물었을 때 붙일 자리 점선을 다시 보여 주는 끝 시각 */
   private guideUntil = 0;
-  private sellTimer = 0;
   private time = 0;
 
   constructor(host: HTMLElement) {
@@ -136,6 +143,9 @@ export class FieldMode {
 
     this.camera = new THREE.PerspectiveCamera(72, 1, 0.05, 140);
     this.camera.add(this.arms.group);
+    for (let i = 0; i < 2; i++) this.coalHeld.add(mesh(new THREE.SphereGeometry(0.045, 10, 8), mat(0x1b1b1e, { roughness: 1 }), 0.2 + i * 0.07, -0.2, -0.45));
+    this.coalHeld.visible = false;
+    this.camera.add(this.coalHeld);
     this.scene.add(this.camera);
     this.scene.background = new THREE.Color(0x2a3654);
     this.scene.fog = new THREE.Fog(0x2a3654, 18, 75);
@@ -186,14 +196,15 @@ export class FieldMode {
       if (!this.locked) return;
       const code = keyOf(e);
       if (['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyE', 'KeyF', 'Space'].includes(code)) e.preventDefault(); // 한글 입력으로 새지 않게
-      if (e.repeat) { this.keys.add(code); return; }
+      if (e.repeat) { if (!this.halted.has(code)) this.keys.add(code); return; }
+      this.halted.delete(code);
       this.keys.add(code);
       if (code === 'Space') this.jump();
-      if (code === 'KeyF') this.sellWithoutEyes();
+      if (code === 'KeyF') this.sellOnCounter();
       if (code === 'KeyE') this.askElder();
     });
-    document.addEventListener('keyup', (e) => { this.keys.delete(keyOf(e)); this.keys.delete(e.code); });
-    window.addEventListener('blur', () => this.keys.clear());
+    document.addEventListener('keyup', (e) => { for (const c of [keyOf(e), e.code]) { this.keys.delete(c); this.halted.delete(c); } });
+    window.addEventListener('blur', () => { this.keys.clear(); this.halted.clear(); });
   }
 
   private resize(host: HTMLElement): void {
@@ -208,14 +219,26 @@ export class FieldMode {
 
   // ── 튜토리얼 ─────────────────────────────────────
   private emit(e: TutorialEvent): void {
+    this.hud.done(e.type);
     const before = this.state.tutorial.step;
     const r = tutorialStep(this.state.tutorial, e);
     this.state.tutorial = r.state;
     if (r.unlockCold) this.state.cold = { unlocked: true, value: TUNE.coldStart, frostbite: false, hold: true };
-    for (const id of r.lines) this.hud.queueLine('노인', LINES[id as LineId]);
+    for (const id of r.lines) this.say(id);
     // 시점 고정: 오프닝 · 추위 공개 모두 노인을 바라봄 (대사가 끝나면 풀림)
     if (r.lock) this.lockLook = this.elder.position.clone().setY(1.6);
     if (before !== r.state.step) this.onStepChanged(r.state.step);
+  }
+
+  private say(id: LineId): void {
+    this.hud.queueLine('노인', LINES[id], { advance: LINE_ADVANCE[id], seconds: LINE_SECONDS[id] });
+  }
+  /** 튜토리얼 상태와 상관없는 행동 (예: 들기) */
+  private did(a: LineAction): void { this.hud.done(a); }
+
+  /** 동작이 끝난 순간: 지금 누르고 있는 이동 키를 놓은 것으로 친다 (다시 눌러야 움직임) */
+  private haltMove(): void {
+    for (const c of MOVE_KEYS) if (this.keys.has(c)) { this.keys.delete(c); this.halted.add(c); }
   }
 
   private onStepChanged(step: TutorialStep): void {
@@ -225,10 +248,11 @@ export class FieldMode {
       tBaseRoll: 'WASD 로 눈덩이를 밀며 굴리기',
       tTopMake: '옆 눈밭에서 윗공 만들기 (좌클릭 꾹)',
       tTopRoll: 'WASD 로 굴리기',
-      tStack: '우클릭: 윗공 들기 → 밑동 가까이에서 좌클릭: 올리기',
-      tCarryIn: '우클릭: 눈사람 들기 → 공방 안에서 우클릭: 내려놓기',
-      tEyes: '좌클릭: 점선 자리에 연탄 눈 붙이기',
-      tSell: '눈사람을 판매대(파란 깔개) 위에 내려놓기',
+      tStack: '윗공을 들어 밑동 위에 올리기',
+      tCarryIn: '눈사람을 들어 공방 안으로',
+      tEyes: '연탄 통에서 연탄 집기',
+      tEyesPlace: '점선 자리에 연탄 눈 두 개 붙이기',
+      tSell: '눈사람을 판매대 깔개에 올려놓고 F',
       pBase: '밑동 만들기 → 우클릭으로 들고, 한 번 더 우클릭으로 내려놓기',
       pRedo: '밑동 위로 올라가 스페이스바로 밟아 부수기',
       pTop: '윗공 만들기',
@@ -239,14 +263,14 @@ export class FieldMode {
     };
     if (step in hints) this.hud.setObjective(hints[step] ?? '');
     if (step === 'pColdEnter' && insideShop(this.pos.x, this.pos.z)) this.emit({ type: 'enterWorkshop' });
-    if (step === 'free') this.hud.setHelp('좌클릭 꾹: 눈 모으기 · 우클릭: 들기/내려놓기 · 좌클릭(들고): 올리기 · 스페이스: 밟아 부수기 · F: 그대로 팔기');
   }
 
   // ── 조작 ─────────────────────────────────────────
   private onLeftClick(): void {
     if (this.lockLook) return;
     if (this.hand.kind === 'carry') { this.tryStack(); return; }
-    if (this.hand.kind === 'none') this.tryAttachEye();
+    if (this.hand.kind === 'coal' && this.tryAttachEye()) return;
+    if ((this.hand.kind === 'none' || this.hand.kind === 'coal') && this.aimCoal()) this.pickCoal();
   }
 
   private onRightClick(): void {
@@ -259,9 +283,11 @@ export class FieldMode {
       this.hand = { kind: 'carry', ball, mesh: ballGroup(ball.radii) };
       this.scene.add(this.hand.mesh);
       this.sfx.play('click');
+      this.did('lift');
       return;
     }
     if (this.hand.kind === 'carry') { this.drop(); return; }
+    if (this.hand.kind === 'coal') { this.hand = { kind: 'none' }; this.hud.toast('연탄을 내려놨어요'); return; }
     // 빈손: 앞에 있는 눈덩이 · 눈사람 들기
     const target = this.lookTarget(TUNE.pickRange);
     if (!target) return;
@@ -271,6 +297,7 @@ export class FieldMode {
     this.hand = { kind: 'carry', ball: target, mesh: ballGroup(target.radii) };
     this.scene.add(this.hand.mesh);
     this.sfx.play('click');
+    this.did('lift');
     if (target.radii.length >= 2) this.emit({ type: 'snowmanLifted' });
   }
 
@@ -311,6 +338,7 @@ export class FieldMode {
     this.hand = { kind: 'none' };
     this.state.balls.push(ball);
     this.addMesh(ball);
+    this.haltMove();
     this.bursts.burst(new THREE.Vector3(ball.x, 0.05, ball.z), { count: 14, color: 0xffffff, speed: 1.2, up: 1 });
     this.sfx.play('click');
     const inside = insideShop(ball.x, ball.z);
@@ -328,12 +356,7 @@ export class FieldMode {
   private tryStack(): void {
     if (this.hand.kind !== 'carry' || this.hand.ball.radii.length !== 1) return;
     const top = this.hand.ball;
-    let base: FieldBall | null = null, bestD = Infinity;
-    for (const b of this.state.balls) {
-      if (b.radii.length !== 1) continue;
-      const d = Math.hypot(b.x - this.pos.x, b.z - this.pos.z) - b.radii[0];
-      if (d < TUNE.stackRange && d < bestD) { bestD = d; base = b; }
-    }
+    const base = this.stackBase();
     if (!base) { this.hud.toast('밑동 가까이에서 눌러 주세요'); this.sfx.play('error'); return; }
     if (top.radii[0] >= base.radii[0]) { this.hud.toast('윗공이 밑동보다 크면 올릴 수 없어요'); this.sfx.play('error'); return; }
     base.radii = [base.radii[0], top.radii[0]];
@@ -346,24 +369,65 @@ export class FieldMode {
     this.removeMesh(base.id);
     this.addMesh(base);
     this.arms.punchAttach();
+    this.haltMove();
     this.bursts.burst(new THREE.Vector3(base.x, base.radii[0] * 2, base.z), { count: 30, color: 0xffffff, speed: 1.6, up: 1.5 });
     this.sfx.play('buy');
     this.emit({ type: 'stacked' });
+  }
+
+  /** 들고 있는 윗공을 올릴 수 있는 가까운 밑동 */
+  private stackBase(): FieldBall | null {
+    let base: FieldBall | null = null, bestD = Infinity;
+    for (const b of this.state.balls) {
+      if (b.radii.length !== 1) continue;
+      const d = Math.hypot(b.x - this.pos.x, b.z - this.pos.z) - b.radii[0];
+      if (d < TUNE.stackRange && d < bestD) { bestD = d; base = b; }
+    }
+    return base;
+  }
+
+  /** 화면 가운데 조준선이 연탄 통을 가리키나 (가까이에서) */
+  private aimCoal(): boolean {
+    if (!this.eyesAllowed()) return false;
+    const origin = this.camera.getWorldPosition(new THREE.Vector3());
+    const dir = this.camera.getWorldDirection(new THREE.Vector3());
+    const to = COAL_AIM.clone().sub(origin);
+    const along = to.dot(dir);
+    if (along < 0 || along > 2.8) return false;
+    return to.addScaledVector(dir, -along).length() < 0.45;
+  }
+
+  /** 연탄 한 개 집기 (두 개까지 들 수 있음) */
+  private pickCoal(): void {
+    const n = this.hand.kind === 'coal' ? this.hand.n : 0;
+    if (n >= 2) { this.hud.toast('연탄은 두 개까지 들 수 있어요'); return; }
+    this.hand = { kind: 'coal', n: n + 1 };
+    this.arms.punchAttach();
+    this.sfx.play('click');
+    this.emit({ type: 'coalPicked' });
+  }
+
+  /** 연탄 눈을 붙일 수 있는 눈사람 (조준한 것) */
+  private eyeTarget(): FieldBall | null {
+    return this.lookTarget(2.2, (b) => b.radii.length >= 2 && b.eyes < 2 && insideShop(b.x, b.z));
   }
 
   private eyesAllowed(): boolean {
     return !featureLocked(this.state, 'coalEyes') && !BEFORE_EYES.includes(this.step);
   }
 
-  private tryAttachEye(): void {
-    if (!this.eyesAllowed()) return;
-    const t = this.lookTarget(2.2, (b) => b.radii.length >= 2 && b.eyes < 2 && insideShop(b.x, b.z));
-    if (!t) return;
+  /** 들고 있는 연탄을 하나 붙인다. 붙였으면 true */
+  private tryAttachEye(): boolean {
+    if (!this.eyesAllowed() || this.hand.kind !== 'coal') return false;
+    const t = this.eyeTarget();
+    if (!t) return false;
     t.eyes++;
+    this.hand = this.hand.n > 1 ? { kind: 'coal', n: this.hand.n - 1 } : { kind: 'none' };
     this.arms.punchAttach();
     this.refreshEyes(t);
     this.sfx.play('click');
     if (t.eyes >= 2) { this.state.guideSeen.coalEyes = true; this.emit({ type: 'eyesDone' }); }
+    return true;
   }
 
   private nearElder(): boolean {
@@ -379,10 +443,15 @@ export class FieldMode {
     }
   }
 
-  private sellWithoutEyes(): void {
-    const t = this.state.balls.find((b) => b.radii.length >= 2 && this.onRug(b));
-    if (!t || this.step === 'tEyes' || this.step === 'tCarryIn') return;
-    this.sell(t);
+  /** F: 판매대 깔개 위의 눈사람 팔기 (연탄 눈을 붙여도 저절로 팔리지 않는다) */
+  private sellable(): FieldBall | null {
+    if (this.lockLook || ['tCarryIn', 'tEyes', 'tEyesPlace'].includes(this.step) || BEFORE_EYES.includes(this.step)) return null;
+    if (Math.hypot(this.pos.x - SELL_SPOT.x, this.pos.z - SELL_SPOT.z) > SELL_RADIUS + 2.2) return null;
+    return this.state.balls.find((b) => b.radii.length >= 2 && this.onRug(b)) ?? null;
+  }
+  private sellOnCounter(): void {
+    const t = this.sellable();
+    if (t) this.sell(t);
   }
 
   private onRug(b: FieldBall): boolean { return Math.hypot(b.x - SELL_SPOT.x, b.z - SELL_SPOT.z) < SELL_RADIUS; }
@@ -457,6 +526,11 @@ export class FieldMode {
 
   // ── 매 프레임 ────────────────────────────────────
   update(dt: number): void {
+    if (!this.locked) {
+      // ESC 일시정지: 대사 시간 · 추위 · 눈 다시 쌓임 · 방치 · 애니메이션 · 노인 전부 멈추고 그림만 그린다
+      this.renderer.render(this.scene, this.camera);
+      return;
+    }
     this.time += dt;
     if (this.hud.update(dt)) {
       // 대사 묶음이 다 끝남 → 시점 고정 풀고 다음 단계
@@ -610,6 +684,7 @@ export class FieldMode {
     this.hand = { kind: 'none' };
     this.state.balls.push(ball);
     this.addMesh(ball);
+    this.haltMove();
     this.sfx.play('buy');
   }
 
@@ -630,11 +705,6 @@ export class FieldMode {
       const left = TUNE.idleLimitSec - b.idle;
       if (g) g.scale.setScalar(left < TUNE.idleFadeSec ? Math.max(0.2, left / TUNE.idleFadeSec) : 1);
     }
-    // 판매대: 연탄 눈 두 개가 붙은 눈사람을 올려 두면 정산
-    const onRug = this.state.balls.find((b) => b.radii.length >= 2 && this.onRug(b));
-    const canSell = !!onRug && onRug.eyes >= 2 && !['tCarryIn', 'tEyes'].includes(this.step);
-    this.sellTimer = canSell ? this.sellTimer + dt : 0;
-    if (onRug && canSell && this.sellTimer > 0.6) { this.sellTimer = 0; this.sell(onRug); }
     // 추위
     const warm = insideShop(this.pos.x, this.pos.z) && this.pos.distanceTo(HEATER) < TUNE.heaterRadius;
     const wasFrost = this.state.cold.frostbite;
@@ -676,6 +746,31 @@ export class FieldMode {
     this.arms.update(dt, pose, moving, this.state.cold.frostbite ? 1 : this.state.cold.value > 75 ? 0.4 : 0, lower);
   }
 
+  /** 지금 할 수 있는 행동 안내 (화면 가운데 아래) */
+  private contextTip(): string {
+    const h = this.hand;
+    const nearCounter = Math.hypot(this.pos.x - SELL_SPOT.x, this.pos.z - SELL_SPOT.z) < SELL_RADIUS + 2.2;
+    if (h.kind === 'roll') return '우클릭으로 들기';
+    if (h.kind === 'carry') {
+      if (h.ball.radii.length >= 2) return nearCounter ? '우클릭으로 놓기' : '우클릭으로 내려놓기';
+      return this.stackBase() ? '좌클릭으로 눈덩이 올리기' : '우클릭으로 내려놓기';
+    }
+    if (h.kind === 'coal') {
+      if (this.eyeTarget()) return '좌클릭으로 붙이기';
+      if (h.n < 2 && this.aimCoal()) return '좌클릭으로 집기';
+      return `연탄 ${h.n}개 · 우클릭으로 내려놓기`;
+    }
+    if (!this.airborne && this.standingBall() && !inTutorial(this.step)) return '스페이스: 밟아 부수기';
+    if (this.aimCoal()) return '좌클릭으로 집기';
+    if (this.lookTarget(TUNE.pickRange)) return '우클릭으로 들기';
+    if (this.sellable()) return 'F: 판매';
+    if (!inTutorial(this.step) && this.state.guideSeen.coalEyes && this.nearElder()) return 'E: 노인에게 묻기';
+    const f = this.forward();
+    const tx = this.pos.x + f.x, tz = this.pos.z + f.z;
+    if (canMakeBall(this.step) && !insideShop(tx, tz) && this.snow.depthAt(tx, tz) > 0.3) return '좌클릭 꾹: 눈 뭉치기';
+    return '';
+  }
+
   private updateHud(): void {
     const s = this.state;
     const tier = FIELD_TIERS[s.tier.current];
@@ -691,18 +786,13 @@ export class FieldMode {
     const r = this.hand.kind === 'roll' ? this.hand.r : this.hand.kind === 'carry' ? this.hand.ball.radii[0] : 0;
     void r; // 눈덩이 크기(지름)는 숫자로 보여 주지 않는다
     this.hud.setSize('');
-    // 안내: 눈사람을 들고 판매대 가까이 → 우클릭으로 놓기 / 판매대 위 눈 없는 눈사람 / 노인 곁 → E
-    const rug = s.balls.find((b) => b.radii.length >= 2 && this.onRug(b) && b.eyes < 2);
-    const carryToRug = this.hand.kind === 'carry' && this.hand.ball.radii.length >= 2
-      && Math.hypot(this.pos.x - SELL_SPOT.x, this.pos.z - SELL_SPOT.z) < SELL_RADIUS + 2.2;
-    const canAsk = !inTutorial(this.step) && !this.lockLook && s.guideSeen.coalEyes && this.nearElder();
-    this.hud.setTip(carryToRug ? '우클릭으로 놓기'
-      : rug && !['tCarryIn', 'tEyes'].includes(this.step) ? '좌클릭: 연탄 눈 붙이기 · F: 그대로 팔기'
-      : canAsk ? 'E: 노인에게 묻기' : '');
+    this.hud.setTip(this.lockLook ? '' : this.contextTip());
+    this.coalHeld.visible = this.hand.kind === 'coal';
+    if (this.hand.kind === 'coal') this.coalHeld.children.forEach((c, i) => { c.visible = i < (this.hand as { n: number }).n; });
     // 연탄 눈 점선 자리 (붙이면 사라짐)
     const marks: { x: number; y: number }[] = [];
     // 점선은 처음 한 번만 (그 뒤로는 노인에게 물었을 때 잠깐)
-    if (this.eyesAllowed() && (!s.guideSeen.coalEyes || this.time < this.guideUntil)) {
+    if (this.eyesAllowed() && ((this.hand.kind === 'coal' && !s.guideSeen.coalEyes) || this.time < this.guideUntil)) {
       const w = this.renderer.domElement.clientWidth, h = this.renderer.domElement.clientHeight;
       for (const b of s.balls) {
         if (b.radii.length < 2 || b.eyes >= 2 || !insideShop(b.x, b.z)) continue;
